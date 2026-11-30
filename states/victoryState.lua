@@ -117,6 +117,10 @@ local function continueEndless()
     -- mutator selection, so the player must be rewound to round 1 before the
     -- switch or the next tier opens on the finished tier's last round.
     safeCall(Context.player(), "resetProgress")
+    -- Rounds restart at 1, so per-round grace use and the echo bank from the
+    -- finished tier must not carry over. Items and money are untouched.
+    local endlessPlayer = Context.player()
+    safeCall(endlessPlayer and endlessPlayer.keyboard, "resetRunState")
 
     local run = Context.run
 

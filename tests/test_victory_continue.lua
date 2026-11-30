@@ -312,4 +312,21 @@ function T.escape_clears_run_with_no_run_on_context_is_no_error()
     H.deepEqual(switchCalls, { "menuState" })
 end
 
+-- Continue (Endless) rewinds to round 1, so grace spent in the finished tier
+-- and banked echo points must be cleared, like Start Run and Retry do.
+function T.continue_endless_resets_keyboard_run_state()
+    local resets = 0
+    Context.setPlayer({
+        currentRound = 8,
+        resetProgress = function(self) self.currentRound = 1 end,
+        keyboard = { resetRunState = function() resets = resets + 1 end },
+    })
+    Context.setRun(completedRun(1, 100))
+
+    clickContinueEndless()
+
+    H.equal(resets, 1)
+    H.deepEqual(switchCalls, { "roundState" })
+end
+
 return T

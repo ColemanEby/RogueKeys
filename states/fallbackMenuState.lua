@@ -29,6 +29,8 @@ local FallbackMenuState = {
 local function startGame()
     if Context then
         pcall(function() Context.player():resetProgress() end)
+        -- Same per-run keyboard reset menuState.startRun does.
+        pcall(function() Context.player().keyboard:resetRunState() end)
         if Run then
             pcall(function() Context.setRun(Run.new()) end)
         end
