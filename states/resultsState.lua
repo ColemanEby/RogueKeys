@@ -56,12 +56,38 @@ local function goToNextRound()
     StateManager.switch("roundState")
 end
 
+-- Run-complete hand-off: the finished round's info goes back through the
+-- pending-results slot so victoryState.enter() can read it.
+local function goToVictory()
+    Context.setPendingResults({
+        round = results.round,
+        stats = results.stats,
+        score = results.stats and results.stats.score or 0,
+    })
+    safeSwitch("victoryState", "menuState")
+end
+
+-- The active Run may be absent (endless/tests) or a legacy plain table
+-- without Run methods; only a real isComplete() answer routes to victory.
+local function runIsComplete()
+    local run = Context.run
+    if not run or type(run.isComplete) ~= "function" then
+        return false
+    end
+    local ok, complete = pcall(run.isComplete, run)
+    return ok and complete == true
+end
+
 local function buildButtons()
     local buttons = {}
     buttons[#buttons + 1] = { key = "s", label = "[S] Shop", action = goToShop }
 
     if results.passed then
-        buttons[#buttons + 1] = { key = "n", label = "[N] Next Round", action = goToNextRound }
+        if runIsComplete() then
+            buttons[#buttons + 1] = { key = "n", label = "[N] Continue", action = goToVictory }
+        else
+            buttons[#buttons + 1] = { key = "n", label = "[N] Next Round", action = goToNextRound }
+        end
     else
         buttons[#buttons + 1] = { key = "n", label = "[N] Continue", action = goToGameOver }
     end
@@ -80,6 +106,10 @@ function ResultsState.enter()
 
     moneyShown = 0
     moneyTimer = 0
+end
+
+function ResultsState.getMoneyShown()
+    return moneyShown
 end
 
 function ResultsState.update(dt)
