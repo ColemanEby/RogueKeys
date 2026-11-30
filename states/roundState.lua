@@ -41,7 +41,7 @@ function RoundState.enter()
     -- .mutators field, so read them from the round the player is on rather than a
     -- stale table reference. Absent run -> nil, which both consumers handle.
     local runMutators
-    if Context.run then
+    if Context.run and type(Context.run.getMutators) == "function" then
         runMutators = Context.run:getMutators(player.currentRound)
     end
 
@@ -69,6 +69,13 @@ function RoundState.enter()
             end
             player:endSession(stats)
             player:addMoney(moneyEarned)
+
+            -- Hand the score to the run itself: advancing run.round, setting
+            -- complete/failed and the run-based achievement hooks all live in
+            -- Run:submitScore. A bare-table run (or no run) need not implement it.
+            if Context.run and type(Context.run.submitScore) == "function" then
+                Context.run:submitScore(stats.score)
+            end
 
             local requiredScore = player:getRequiredScore()
             Context.setPendingResults({

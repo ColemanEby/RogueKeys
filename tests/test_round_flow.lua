@@ -12,6 +12,7 @@ local RoundState = require("states/roundState")
 local ResultsState = require("states/resultsState")
 local Run = require("modules/game/run")
 local PlayerModel = require("modules/player/playerModel")
+local Steam = require("modules/steam/steam")
 
 local T = {}
 
@@ -260,6 +261,117 @@ function T.grace_consumption_is_keyed_to_the_actual_round()
 
     RoundState.exit()
     Context.reset()
+end
+
+-- Fire the trainer's completion hook the way the trainer does when its text runs
+-- out, so the round -> results hand-off (money, endSession, run advancement) is
+-- exercised without simulating keystrokes. Returns the live player.
+local function completeRound(run, round, score)
+    local trainer = enterRoundWith(run, round)
+    H.isTrue(trainer ~= nil, "roundState.enter() must build a trainer")
+    H.isTrue(type(trainer.onComplete) == "function", "the trainer must carry an onComplete hook")
+    trainer.onComplete({ score = score })
+    return Context.player()
+end
+
+-- onComplete hands off through StateManager.switch, whose fade transition a
+-- headless run never advances, so clear the singletons by hand afterwards.
+local function leaveRound()
+    RoundState.exit()
+    StateManager.current = nil
+    StateManager.transitioning = false
+    StateManager.onTransitionComplete = nil
+    StateManager.history = {}
+    Context.reset()
+end
+
+function T.passing_round_score_advances_the_run_to_the_next_round()
+    local run = Run.new({ seed = 42 })
+    local required = run:getRequiredScore(1)
+    local moneyBefore = Context.player().totalMoney
+
+    completeRound(run, 1, required)
+
+    H.equal(run.round, 2, "a passing round-1 score must advance the run to round 2")
+    H.isFalse(run.failed, "a passing score must not fail the run")
+    H.isFalse(run.complete, "a mid-run pass must not complete the run")
+    -- Neighbor guard: the money award itself is untouched by the new hand-off.
+    H.equal(Context.player().totalMoney, moneyBefore + RoundState.calculateMoney(required),
+        "money award must still be half the score, floored")
+    leaveRound()
+end
+
+function T.passing_final_round_score_completes_the_run()
+    local run = Run.new({ seed = 42 })
+    run.round = run.totalRounds
+
+    completeRound(run, run.totalRounds, run:getRequiredScore(run.totalRounds))
+
+    H.isTrue(run.complete, "a passing final-round score must complete the run")
+    H.isFalse(run.failed, "a passing final-round score must not fail the run")
+    H.equal(run.round, run.totalRounds, "completing must not advance past the final round")
+    leaveRound()
+end
+
+function T.below_gate_round_score_fails_the_run()
+    local run = Run.new({ seed = 42 })
+    local required = run:getRequiredScore(1)
+
+    completeRound(run, 1, required - 1)
+
+    H.isTrue(run.failed, "a score below the round gate must fail the run")
+    H.isFalse(run.complete, "a failed run must not be reported complete")
+    H.equal(run.round, 1, "a failed run must not advance")
+    leaveRound()
+end
+
+function T.run_completion_still_fires_its_achievement_hooks()
+    Steam.shutdown() -- clears the session-wide sent flags
+    H.isFalse(Steam.isAchievementSent("FIRST_ROUND_COMPLETE"), "flags must start clear")
+
+    completeRound(nil, 1, 100)
+
+    H.isTrue(Steam.isAchievementSent("FIRST_ROUND_COMPLETE"),
+        "the first completed session must still unlock FIRST_ROUND_COMPLETE")
+
+    Steam.shutdown()
+    local run = Run.new({ seed = 42 })
+    run.round = run.totalRounds
+    completeRound(run, run.totalRounds, run:getRequiredScore(run.totalRounds))
+
+    H.isTrue(Steam.isAchievementSent("FIRST_RUN_COMPLETE"),
+        "completing a run through onComplete must unlock FIRST_RUN_COMPLETE")
+    H.isTrue(Steam.isAchievementSent("VICTORY_RUN"),
+        "a clean completion must unlock VICTORY_RUN")
+    leaveRound()
+end
+
+function T.bare_table_run_survives_the_round_handoff()
+    -- Regression guard: Context.run is not always a Run instance (a restored
+    -- save can hand back a plain table). Neither getMutators nor submitScore may
+    -- be called blindly, or both enter() and onComplete() blow up.
+    local trainer = enterRoundWith({ tier = 1 }, 1)
+    H.isTrue(trainer ~= nil, "a plain-table run must still build a trainer")
+    H.equal(H.count(trainer.mutators), 0, "a plain-table run must carry no mutators")
+    H.succeeds(function() trainer.onComplete({ score = 100 }) end,
+        "onComplete must tolerate a run with no submitScore")
+
+    local pending = Context.peekPendingResults()
+    H.isTrue(pending ~= nil, "onComplete must still hand results to resultsState")
+    H.equal(pending.round, 1, "pending results must still carry the round")
+    leaveRound()
+end
+
+function T.absent_run_survives_the_round_handoff()
+    local trainer = enterRoundWith(nil, 1)
+    H.isTrue(trainer ~= nil, "no active run must still build a trainer")
+    H.succeeds(function() trainer.onComplete({ score = 100 }) end,
+        "onComplete must tolerate a missing run")
+
+    local pending = Context.peekPendingResults()
+    H.isTrue(pending ~= nil, "onComplete must still hand results to resultsState")
+    H.equal(pending.round, 1, "pending results must still carry the round")
+    leaveRound()
 end
 
 return T
