@@ -10,8 +10,25 @@ local Context = require("modules/game/context")
 local StateManager = require("engine/stateManager")
 local RoundState = require("states/roundState")
 local ResultsState = require("states/resultsState")
+local Run = require("modules/game/run")
+local PlayerModel = require("modules/player/playerModel")
 
 local T = {}
+
+-- Build an isolated round: a fresh in-memory player parked on `round`, an
+-- optional active Run (seeded so its boss mutator is deterministic), and a
+-- freshly entered roundState. Returns the live trainer so callers can inspect
+-- which mutators reached it. enter() only calls startSession, which never
+-- writes the save file, so this stays off disk.
+local function enterRoundWith(run, round)
+    Context.reset()
+    local player = PlayerModel.new()
+    player.currentRound = round
+    Context.setPlayer(player)
+    Context.setRun(run)
+    RoundState.enter()
+    return RoundState.getTrainer()
+end
 
 function T.money_is_half_score_rounded_down()
     H.equal(RoundState.calculateMoney(100), 50)
@@ -44,6 +61,59 @@ function T.abandon_does_not_award_money()
     -- Leave the singleton clean for any tests that run after this one.
     StateManager.current = nil
     StateManager.history = {}
+    Context.reset()
+end
+
+function T.boss_round_feeds_its_mutator_into_the_trainer()
+    local run = Run.new({ seed = 42 })
+    local expected = run:getMutators(3)[1]
+    H.isTrue(expected ~= nil, "round 3 must carry a boss mutator")
+
+    local trainer = enterRoundWith(run, 3)
+    H.isTrue(trainer ~= nil, "roundState.enter() must build a trainer")
+    H.isTrue(trainer.mutators[expected] == true,
+        "boss mutator did not reach the trainer (expected " .. tostring(expected) .. ")")
+    H.equal(H.count(trainer.mutators), 1, "a boss trainer must carry exactly one mutator")
+
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.second_boss_round_feeds_its_mutator_into_the_trainer()
+    local run = Run.new({ seed = 42 })
+    local expected = run:getMutators(6)[1]
+    H.isTrue(expected ~= nil, "round 6 must carry a second boss mutator")
+
+    local trainer = enterRoundWith(run, 6)
+    H.isTrue(trainer.mutators[expected] == true,
+        "second boss mutator did not reach the trainer (expected " .. tostring(expected) .. ")")
+    H.equal(H.count(trainer.mutators), 1, "a boss trainer must carry exactly one mutator")
+
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.normal_round_leaves_the_trainer_unmutated()
+    local run = Run.new({ seed = 42 })
+    H.equal(#run:getMutators(1), 0, "round 1 must carry no mutators")
+
+    local trainer = enterRoundWith(run, 1)
+    H.isTrue(trainer ~= nil, "roundState.enter() must build a trainer")
+    H.equal(H.count(trainer.mutators), 0, "a normal round must not activate any mutator")
+
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.absent_run_leaves_the_trainer_unmutated()
+    -- Regression guard: with no active Context.run the old `.mutators` field
+    -- read was always nil. The getMutators wiring must stay nil-safe and leave
+    -- the trainer unmutated even on a would-be boss round (3).
+    local trainer = enterRoundWith(nil, 3)
+    H.isTrue(trainer ~= nil, "roundState.enter() must build a trainer with no active run")
+    H.equal(H.count(trainer.mutators), 0, "with no run active the trainer must carry no mutators")
+
+    RoundState.exit()
     Context.reset()
 end
 

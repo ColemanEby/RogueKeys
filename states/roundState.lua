@@ -67,13 +67,25 @@ function RoundState.enter()
         end,
     }
 
-    -- Run mutators are unit 12's territory; only wire them in if a run is
-    -- active and actually exposes some, so this is a no-op until then.
-    if Context.run and Context.run.mutators then
-        options.mutators = Context.run.mutators
+    -- Feed the active run's mutators for this round into the trainer. Run
+    -- exposes them through getMutators(round) (empty on normal rounds, one id
+    -- on boss rounds), not a .mutators field, so read them from the round the
+    -- player is on rather than a stale table reference.
+    if Context.run then
+        local runMutators = Context.run:getMutators(player.currentRound)
+        if #runMutators > 0 then
+            options.mutators = runMutators
+        end
     end
 
     trainer = TypingTrainer.new(options)
+end
+
+-- Exposed for headless tests: the live trainer built by enter(), or nil after
+-- exit(). Lets tests assert which mutators reached the trainer without a
+-- graphics context.
+function RoundState.getTrainer()
+    return trainer
 end
 
 function RoundState.exit()
