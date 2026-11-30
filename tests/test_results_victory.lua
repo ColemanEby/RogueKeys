@@ -55,6 +55,25 @@ local function passedPending()
     }
 end
 
+local function failedPending()
+    return {
+        stats = passingStats(),
+        moneyEarned = 60,
+        requiredScore = 1000,
+        passed = false,
+        round = 8,
+    }
+end
+
+-- The results screen builds its button list internally; getButtons() is the
+-- file's existing getter-style seam (same shape as getMoneyShown).
+local function abandonButtonPresent()
+    for _, button in ipairs(ResultsState.getButtons()) do
+        if button.key == "a" then return true end
+    end
+    return false
+end
+
 -- test_state_manager.lua drops engine/stateManager from package.loaded, so
 -- requiring it here could hand back a different table than the one
 -- resultsState captured at load time. Reload both together so the spy below
@@ -196,13 +215,43 @@ function T.shop_button_unchanged_with_complete_run()
     H.deepEqual(switchCalls[1].params, { returnTo = "resultsState" })
 end
 
-function T.abandon_button_unchanged_with_complete_run()
+function T.abandon_button_absent_when_run_complete_passed()
     enterResults(completedRun(), stubPlayer(8), passedPending())
 
-    ResultsState.keypressed("a")
+    H.isFalse(abandonButtonPresent(), "a won screen must not offer Abandon Run")
+end
 
-    H.equal(#switchCalls, 1)
-    H.equal(switchCalls[1].name, "gameOverState")
+function T.abandon_button_present_when_run_incomplete_passed()
+    local run = Run.new({ rounds = 8, tier = 1, seed = 100 })
+    run:submitScore(run:getRequiredScore(1))
+    H.isFalse(run:isComplete())
+    enterResults(run, stubPlayer(1), {
+        stats = passingStats(),
+        moneyEarned = 120,
+        requiredScore = 1000,
+        passed = true,
+        round = 1,
+    })
+
+    H.isTrue(abandonButtonPresent(), "an unfinished run must still offer Abandon Run")
+end
+
+function T.abandon_button_present_without_run()
+    enterResults(nil, stubPlayer(3), {
+        stats = passingStats(),
+        moneyEarned = 120,
+        requiredScore = 1000,
+        passed = true,
+        round = 3,
+    })
+
+    H.isTrue(abandonButtonPresent(), "no Run on Context must keep Abandon Run")
+end
+
+function T.abandon_button_present_when_round_failed()
+    enterResults(completedRun(), stubPlayer(8), failedPending())
+
+    H.isTrue(abandonButtonPresent(), "a failed round must keep Abandon Run")
 end
 
 function T.money_counter_animation_still_completes_at_total()
