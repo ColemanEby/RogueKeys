@@ -135,7 +135,7 @@ function TypingTrainer.new(options)
     end
 
     -- Typing progress state
-    self.typed = {}            -- { char, correct, points, procs } per keystroke
+    self.typed = {}            -- { char, correct, trulyCorrect, points, procs } per keystroke
     self.startTime = nil       -- set on first keystroke, not construction -- see below
     self.finished = false
     self.correctCount = 0
@@ -218,6 +218,10 @@ function TypingTrainer:handleInput(char)
     local index = #self.typed + 1
     local expectedChar = self.text:sub(index, index)
     local isCorrect = (char == expectedChar)
+    -- Grace forgiveness flips isCorrect without ever earning a correctCount
+    -- increment (that lives inside the correct branch below), so the entry has
+    -- to remember both facts or backspace cannot undo them symmetrically.
+    local trulyCorrect = isCorrect
     local points, procs = 0, {}
 
     if isCorrect then
@@ -288,7 +292,13 @@ function TypingTrainer:handleInput(char)
         end
     end
 
-    table.insert(self.typed, { char = char, correct = isCorrect, points = points, procs = procs })
+    table.insert(self.typed, {
+        char = char,
+        correct = isCorrect,
+        trulyCorrect = trulyCorrect,
+        points = points,
+        procs = procs,
+    })
     self.lastChar = char
 
     Audio.playKey(resolveSwitchType(self.keyboardModel, char), isCorrect)
@@ -316,7 +326,12 @@ function TypingTrainer:backspace()
     local removed = table.remove(self.typed)
 
     if removed.correct then
-        self.correctCount = self.correctCount - 1
+        -- A forgiven miss is stored as correct = true but never incremented
+        -- correctCount, so only a truly-correct keystroke may decrement it --
+        -- otherwise backing out a forgiven key drives the count negative.
+        if removed.trulyCorrect then
+            self.correctCount = self.correctCount - 1
+        end
         self.score = self.score - (removed.points or 0)
     else
         self.mistakes = self.mistakes - 1

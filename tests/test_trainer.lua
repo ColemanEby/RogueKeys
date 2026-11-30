@@ -5,8 +5,26 @@
 
 local H = require("tests/helpers")
 local TypingTrainer = require("modules/typing/trainer")
+local KeyboardModel = require("modules/keyboard/keyboardModel")
 
 local T = {}
+
+-- A live keyboard carrying one grace item on `key`: the first miss where that
+-- key was expected gets forgiven.
+local function keyboardWithGrace(key)
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({
+        id = "test_grace_" .. key,
+        name = "Test Grace",
+        key = key,
+        rarity = "common",
+        capVariant = "plain",
+        switchType = "tactile",
+        effect = { kind = "grace", value = 1 },
+        cost = 30,
+    })
+    return kb
+end
 
 -- Clock start -------------------------------------------------------------
 
@@ -87,6 +105,74 @@ function T.no_backspace_mutator_disables_backspace()
     H.equal(#trainer.typed, before, "backspace must be a total no-op under no_backspace")
     H.equal(trainer.currentStreak, streakBefore)
     H.equal(trainer.mistakes, mistakesBefore)
+end
+
+-- Backspace vs. grace forgiveness (correctCount bookkeeping) -----------------
+
+function T.forgiven_keystroke_and_its_backspace_both_leave_correct_count_at_zero()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithGrace("a") })
+
+    trainer:handleInput("x") -- wrong where "a" was expected: grace forgives it
+    H.equal(trainer.mistakes, 0, "grace should have forgiven the miss")
+    H.equal(trainer.correctCount, 0, "a forgiven keystroke must not count as correct")
+
+    trainer:backspace()
+    H.equal(trainer.correctCount, 0, "backspacing a forgiven keystroke must not go negative")
+end
+
+function T.backing_out_a_forgiven_and_a_correct_keystroke_lands_on_zero()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithGrace("a") })
+
+    trainer:handleInput("x") -- forgiven
+    H.equal(trainer.correctCount, 0)
+
+    trainer:handleInput("b") -- genuinely correct
+    H.equal(trainer.correctCount, 1)
+
+    trainer:backspace() -- undo the correct keystroke
+    H.equal(trainer.correctCount, 0)
+
+    trainer:backspace() -- undo the forgiven keystroke
+    H.equal(trainer.correctCount, 0, "backspacing the forgiven keystroke must not go negative")
+end
+
+function T.backspace_of_a_correct_keystroke_returns_correct_count_to_zero()
+    local trainer = TypingTrainer.new({ text = "abcd" })
+
+    trainer:handleInput("a")
+    H.equal(trainer.correctCount, 1)
+
+    trainer:backspace()
+    H.equal(trainer.correctCount, 0)
+end
+
+function T.backspace_decrements_correct_count_by_exactly_one()
+    local trainer = TypingTrainer.new({ text = "abcdef" })
+
+    trainer:handleInput("a")
+    trainer:handleInput("b")
+    trainer:handleInput("c")
+    H.equal(trainer.correctCount, 3)
+
+    trainer:backspace()
+    H.equal(trainer.correctCount, 2)
+end
+
+function T.only_the_truly_correct_keystroke_decrements_when_a_forgiven_one_is_ahead_of_it()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithGrace("b") })
+
+    trainer:handleInput("a") -- genuinely correct
+    H.equal(trainer.correctCount, 1)
+
+    trainer:handleInput("x") -- wrong where "b" was expected: forgiven, so no increment
+    H.equal(trainer.mistakes, 0)
+    H.equal(trainer.correctCount, 1)
+
+    trainer:backspace() -- undo the forgiven keystroke
+    H.equal(trainer.correctCount, 1, "backspacing a forgiven keystroke changed a count it never earned")
+
+    trainer:backspace() -- undo the genuinely correct keystroke
+    H.equal(trainer.correctCount, 0)
 end
 
 -- Scoring: fallback vs. computeKeyScore contract ----------------------------
