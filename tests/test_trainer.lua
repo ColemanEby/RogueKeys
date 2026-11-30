@@ -432,6 +432,75 @@ function T.decaying_text_fades_pending_characters_the_longer_the_player_hesitate
     H.isTrue(farAlpha <= nearAlpha, "characters further ahead of the caret fade at least as much")
 end
 
+-- Backspace vs. the idle timer ----------------------------------------------
+-- Backspace is an active player interaction, so it must restart idleTime the
+-- same way handleInput does. Otherwise the decaying_text mutator keeps
+-- characters near the new caret position faded after the player just moved.
+
+function T.backspace_resets_idle_time_and_restores_decay_alpha()
+    local trainer = TypingTrainer.new({ text = "abcdef", mutators = { "decaying_text" } })
+    trainer:handleInput("a")
+    trainer:handleInput("b")
+    trainer:handleInput("c")
+
+    trainer.idleTime = 2.0 -- past the default threshold for distanceAhead = 0
+    H.isTrue(trainer:getDecayAlpha(0) < 1,
+        "the caret char should already be fading before the backspace")
+
+    trainer:backspace()
+    H.equal(trainer.idleTime, 0, "backspace must reset idleTime")
+    H.equal(trainer:getDecayAlpha(0), 1,
+        "after backspace the caret char must be fully visible again")
+end
+
+function T.backspace_resets_idle_time_without_the_decaying_text_mutator()
+    local trainer = TypingTrainer.new({ text = "abcdef" })
+    trainer:handleInput("a")
+    trainer.idleTime = 7.5
+
+    trainer:backspace()
+    H.equal(trainer.idleTime, 0,
+        "the reset is unconditional; it is not gated on decaying_text")
+end
+
+function T.consecutive_backspaces_each_reset_idle_time()
+    local trainer = TypingTrainer.new({ text = "abcdef" })
+    trainer:handleInput("a")
+    trainer:handleInput("b")
+
+    trainer:backspace()
+    H.equal(trainer.idleTime, 0, "first backspace should reset idleTime")
+
+    trainer.idleTime = 0.4
+    trainer:backspace()
+    H.equal(trainer.idleTime, 0,
+        "second backspace should reset the idleTime that accumulated after the first")
+end
+
+function T.backspace_then_handle_input_leaves_idle_time_at_zero()
+    local trainer = TypingTrainer.new({ text = "abcdef" })
+    trainer:handleInput("a")
+    trainer.idleTime = 3.0
+
+    trainer:backspace()
+    H.equal(trainer.idleTime, 0, "backspace resets the timer")
+
+    trainer:handleInput("a")
+    H.equal(trainer.idleTime, 0,
+        "handleInput also resets idleTime; both paths must agree at zero")
+end
+
+function T.no_backspace_mutator_leaves_idle_time_untouched()
+    local trainer = TypingTrainer.new({ text = "abcdef", mutators = { "no_backspace" } })
+    trainer:handleInput("a")
+    trainer.idleTime = 4.0
+
+    trainer:backspace()
+    H.equal(trainer.idleTime, 4.0,
+        "the no_backspace guard must short-circuit before the idleTime reset")
+    H.equal(#trainer.typed, 1, "and the typed history must not shrink")
+end
+
 -- Word-boundary line wrapping -------------------------------------------------
 
 function T.wrapWords_breaks_on_word_boundaries_not_mid_word()

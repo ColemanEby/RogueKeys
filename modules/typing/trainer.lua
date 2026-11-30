@@ -327,6 +327,11 @@ function TypingTrainer:backspace()
     if self.mutators.no_backspace then return end
     if #self.typed == 0 then return end
 
+    -- Backspace is an active player interaction, so the idle timer restarts
+    -- here too: without this, decaying_text keeps characters near the new
+    -- caret position faded even though the player just moved.
+    self.idleTime = 0
+
     local removed = table.remove(self.typed)
 
     if removed.correct then
