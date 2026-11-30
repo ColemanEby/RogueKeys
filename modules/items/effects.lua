@@ -55,25 +55,14 @@ function Effects.adjacent(item, ctx, state)
     return points, procs
 end
 
--- "echo": a fraction of this key's base score is banked into a shared pool
--- (state.echoBank) every press; the pool pays out in full the next time a
--- vowel is typed (by any key, not just this one), then resets. Consonant
--- presses with an echo item never score directly from it -- they only ever
--- feed the pool, which is what "echoes to all vowels" means here.
+-- "echo": deposit-only. Every press of a key carrying an echo item banks a
+-- fraction of the base score into the shared pool (state.echoBank) and scores
+-- nothing itself. The payout lives in keyboardModel:computeKeyScore: the pool
+-- drains in full on any vowel keystroke, whether or not that key has an echo
+-- item, which is what "echoes to all vowels" means here.
 function Effects.echo(item, ctx, state)
-    state.echoBank = state.echoBank or 0
-
-    local points = 0
-    local procs = { echo = false }
-
-    if ctx.isVowel and state.echoBank > 0 then
-        points = state.echoBank
-        state.echoBank = 0
-        procs.echo = true
-    end
-
-    state.echoBank = state.echoBank + item.effect.value * Effects.BASE_SCORE
-    return points, procs
+    state.echoBank = (state.echoBank or 0) + item.effect.value * Effects.BASE_SCORE
+    return 0, {}
 end
 
 -- "coin": no score, just currency. procs.coins is read by keyboardModel and

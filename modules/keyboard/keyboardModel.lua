@@ -419,6 +419,14 @@ function KeyboardModel:computeKeyScore(char, ctx)
         end
     end
 
+    -- The shared echo bank pays out here, not in Effects.echo: any vowel
+    -- keystroke drains it, even on keys that carry no echo item of their own.
+    if effectCtx.isVowel and (state.echoBank or 0) > 0 then
+        points = points + state.echoBank
+        state.echoBank = 0
+        procs.echo = true
+    end
+
     points = points * self:getTotalMultiplier()
     return points, procs
 end
