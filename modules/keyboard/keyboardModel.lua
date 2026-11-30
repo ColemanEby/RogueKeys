@@ -387,6 +387,19 @@ function KeyboardModel:getInstalledIdSet()
     return set
 end
 
+-- Clear the per-run bookkeeping handed to Effects. graceUsed remembers which
+-- grace charges were spent per (item, round) and echoBank remembers banked
+-- echo points, and both live on self.roundState, which outlives a run -- so a
+-- second run in one session would otherwise start with the grace item already
+-- "used" for every round the last run reached, and pay out round 1 with a bank
+-- left over from the previous run's last round. Installed gear, upgrades and
+-- the multiplier are deliberately left alone: a new run does not unequip you.
+function KeyboardModel:resetRunState()
+    self.roundState = self.roundState or {}
+    self.roundState.graceUsed = {}
+    self.roundState.echoBank = 0
+end
+
 -- The scoring hook the trainer calls once per correct keystroke.
 -- ctx = { streak, prevChar, round, isVowel }; returns points, procs.
 --

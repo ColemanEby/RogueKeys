@@ -129,6 +129,11 @@ local function buildButtons()
                 if runOk and Run then
                     Context.setRun(Run.new())
                 end
+                -- A retry starts at round 1 again, so the keyboard's per-round
+                -- bookkeeping has to be cleared as well; otherwise every grace
+                -- item spent up to the failed round reads as already used.
+                local player = Context.player()
+                safeCall(player and player.keyboard, "resetRunState")
                 StateManager.switch("roundState")
             end,
         },

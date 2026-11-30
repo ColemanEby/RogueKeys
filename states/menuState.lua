@@ -42,6 +42,15 @@ local function startRun()
     if Run then
         Context.setRun(Run.new())
     end
+    -- Same argument as above, one level down: the keyboard's round bookkeeping
+    -- (grace charges spent, echo points banked) is keyed by round, so a second
+    -- run would inherit the first one's unless it is cleared here too. Guarded
+    -- because tests and other units stub the player with a bare keyboard table.
+    local ok, player = pcall(Context.player)
+    local keyboard = ok and player and player.keyboard
+    if keyboard and keyboard.resetRunState then
+        pcall(keyboard.resetRunState, keyboard)
+    end
     safeSwitch("roundState")
 end
 
