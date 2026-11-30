@@ -117,4 +117,81 @@ function T.absent_run_leaves_the_trainer_unmutated()
     Context.reset()
 end
 
+-- Count whitespace-separated words in generated text; used to assert that the
+-- opts we pass to getRandomText actually drove sentence length.
+local function wordCount(text)
+    local n = 0
+    for _ in text:gmatch("%S+") do n = n + 1 end
+    return n
+end
+
+-- A deterministic run stub carrying a fixed mutator id regardless of round, so
+-- text-mutator tests don't depend on the seed->boss-mutator roll. roundState
+-- only calls getMutators, so this satisfies the same contract as Run.
+local function runWithMutator(id)
+    return { getMutators = function() return { id } end }
+end
+
+function T.round_scaling_extends_medium_text_at_round_three()
+    -- round 3 -> medium (sentenceLength 12), no mutators, no run scaling cap in
+    -- play: expected 12 + floor((3-1)*1) = 14 words.
+    local trainer = enterRoundWith(nil, 3)
+    H.isTrue(trainer ~= nil, "roundState.enter() must build a trainer")
+    H.equal(wordCount(trainer.text), 14,
+        "round 3 medium text must be scaled to 14 words")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.round_scaling_extends_medium_text_at_round_five()
+    -- round 5 -> medium (sentenceLength 12): expected 12 + floor((5-1)*1) = 16.
+    local trainer = enterRoundWith(nil, 5)
+    H.equal(wordCount(trainer.text), 16,
+        "round 5 medium text must be scaled to 16 words")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.timed_burst_shortens_generated_text()
+    -- round 3 medium scaled to 14, then timed_burst trims to
+    -- max(3, floor(14*0.6)) = 8 words. Assert both the absolute length and that
+    -- it is strictly shorter than the same round without the mutator.
+    local plain = enterRoundWith(nil, 3)
+    local plainLen = wordCount(plain.text)
+    RoundState.exit()
+    Context.reset()
+
+    local trainer = enterRoundWith(runWithMutator("timed_burst"), 3)
+    H.equal(wordCount(trainer.text), 8, "timed_burst must shorten round-3 text to 8 words")
+    H.isTrue(wordCount(trainer.text) < plainLen,
+        "timed_burst text must be shorter than the unmuted round-3 text")
+    -- Neighbor guard: the mutator must still reach the trainer for gameplay.
+    H.isTrue(trainer.mutators.timed_burst == true,
+        "timed_burst must still reach the trainer")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.decaying_text_drops_trailing_punctuation()
+    -- decaying_text -> endWithPunctuation false, so text must not end in . ? !
+    local trainer = enterRoundWith(runWithMutator("decaying_text"), 3)
+    local last = trainer.text:sub(-1)
+    H.isFalse(last == "." or last == "?" or last == "!",
+        "decaying_text text must not end with trailing punctuation, got " .. last)
+    H.isTrue(trainer.mutators.decaying_text == true,
+        "decaying_text must still reach the trainer")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.round_one_uses_base_easy_length()
+    -- round 1 -> easy (sentenceLength 8), and round <= 1 means no round scaling,
+    -- so the base length stands.
+    local trainer = enterRoundWith(nil, 1)
+    H.equal(wordCount(trainer.text), 8,
+        "round 1 must use the easy base length of 8 words")
+    RoundState.exit()
+    Context.reset()
+end
+
 return T
