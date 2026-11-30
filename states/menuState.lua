@@ -3,6 +3,7 @@
 -- canvas so it stays crisp at any window size.
 
 local StateManager = require("engine/stateManager")
+local Context = require("modules/game/context")
 local Theme = require("modules/ui/theme")
 local Screen = require("modules/ui/screen")
 local Background = require("modules/ui/background")
@@ -21,8 +22,23 @@ local function safeSwitch(name, opts)
     end
 end
 
+-- Run carries the round/tier/mutator contract that roundState reads back off
+-- Context.run. Without it every boss round runs unmutated and the tier score
+-- gates never scale, so "Start Run" must create one before switching. The
+-- require is guarded the same way the state switch is: a broken Run module
+-- degrades to a run-less round instead of bricking the menu.
+local runLoaded, Run = pcall(require, "modules/game/run")
+if not runLoaded then Run = nil end
+
+local function startRun()
+    if Run then
+        Context.setRun(Run.new())
+    end
+    safeSwitch("roundState")
+end
+
 local menuItems = {
-    { text = "Start Run",     action = function() safeSwitch("roundState") end },
+    { text = "Start Run",     action = startRun },
     { text = "Keyboard Shop", action = function() safeSwitch("shopState", { returnTo = "menuState" }) end },
     { text = "Statistics",    action = function() safeSwitch("statsState") end },
     { text = "Settings",      action = function() safeSwitch("settingsState") end },
