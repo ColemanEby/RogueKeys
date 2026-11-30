@@ -194,4 +194,72 @@ function T.round_one_uses_base_easy_length()
     Context.reset()
 end
 
+-- options.round must carry player.currentRound into TypingTrainer.new, or
+-- self.round defaults to 1 and every effectCtx (scoreKeystroke, computeKeyError)
+-- believes it is forever in round 1.
+function T.trainer_created_at_round_one_carries_round_one()
+    local trainer = enterRoundWith(nil, 1)
+    H.equal(trainer.round, 1, "trainer built at round 1 must carry round 1")
+    -- Neighbor guard: displayName keeps tracking the round.
+    H.equal(trainer.displayName, "Round 1", "displayName must track the round")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.trainer_created_at_round_five_carries_round_five()
+    local trainer = enterRoundWith(nil, 5)
+    H.equal(trainer.round, 5, "trainer built at round 5 must carry round 5")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.trainer_created_at_round_eight_carries_round_eight()
+    local trainer = enterRoundWith(nil, 8)
+    H.equal(trainer.round, 8, "trainer built at round 8 must carry round 8")
+    -- Neighbor guard: difficulty still reaches the trainer unchanged.
+    H.equal(trainer.difficulty, Context.player():getCurrentDifficulty(),
+        "difficulty must still reach the trainer")
+    RoundState.exit()
+    Context.reset()
+end
+
+function T.grace_consumption_is_keyed_to_the_actual_round()
+    -- The behavioral proof the round reaches effectCtx: grace tracks
+    -- consumption per (item, round) in keyboardModel.roundState. On a round-3
+    -- trainer a forgiven miss must mark roundState.graceUsed[id][3], not [1].
+    Context.reset()
+    local player = PlayerModel.new()
+    player.currentRound = 3
+    local graceItem = {
+        id = "flow_grace_a", name = "Flow Grace", key = "a",
+        rarity = "common", capVariant = "plain", switchType = "tactile",
+        effect = { kind = "grace", value = 1 }, cost = 10,
+    }
+    player.keyboard:installItem(graceItem)
+    Context.setPlayer(player)
+    Context.setRun(nil)
+
+    RoundState.enter()
+    local trainer = RoundState.getTrainer()
+    H.isTrue(trainer ~= nil, "roundState.enter() must build a trainer")
+    H.equal(trainer.round, 3, "trainer must carry round 3 so its effectCtx does too")
+
+    -- Deterministic text: every keystroke expects "a", so both misses land on
+    -- the grace key and drive computeKeyError's effectCtx.
+    trainer.text = "aaaa"
+    trainer:handleInput("x")
+    H.equal(trainer.mistakes, 0, "grace must forgive the first miss of round 3")
+
+    local used = player.keyboard.roundState.graceUsed[graceItem.id]
+    H.isTrue(used ~= nil, "grace must record consumption in roundState")
+    H.equal(used[3], true, "grace must be consumed against round 3, not round 1")
+    H.isTrue(used[1] == nil, "a round-3 miss must not touch round-1 grace state")
+
+    trainer:handleInput("x")
+    H.equal(trainer.mistakes, 1, "the second miss in the same round must not be forgiven")
+
+    RoundState.exit()
+    Context.reset()
+end
+
 return T
