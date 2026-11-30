@@ -113,8 +113,8 @@ end
 local function continueEndless()
     local run = Context.run
 
-    if runOk and Run and run and type(run.advanceTier) == "function" then
-        local ok = pcall(run.advanceTier, run)
+    if run and type(run.nextTier) == "function" then
+        local ok = pcall(run.nextTier, run)
         if ok then
             StateManager.switch("roundState")
             return
