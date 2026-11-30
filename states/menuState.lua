@@ -31,6 +31,14 @@ local runLoaded, Run = pcall(require, "modules/game/run")
 if not runLoaded then Run = nil end
 
 local function startRun()
+    -- A fresh run must clear the player's round/difficulty first. Exiting a
+    -- round mid-play (Escape -> menuState fallback) leaves player.currentRound
+    -- above 1, and roundState.enter reads player.currentRound for difficulty,
+    -- display and text generation -- so without this reset a "new" run would
+    -- silently inherit the previous round's difficulty. Guarded with pcall so a
+    -- missing or broken player degrades to a run-less reset instead of
+    -- crashing the menu (same spirit as the guarded Run require above).
+    pcall(function() Context.player():resetProgress() end)
     if Run then
         Context.setRun(Run.new())
     end
