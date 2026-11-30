@@ -135,7 +135,7 @@ function TypingTrainer.new(options)
     end
 
     -- Typing progress state
-    self.typed = {}            -- { char, correct, trulyCorrect, points, procs } per keystroke
+    self.typed = {}            -- { char, correct, trulyCorrect, streakViolated, points, procs } per keystroke
     self.startTime = nil       -- set on first keystroke, not construction -- see below
     self.finished = false
     self.correctCount = 0
@@ -223,6 +223,10 @@ function TypingTrainer:handleInput(char)
     -- to remember both facts or backspace cannot undo them symmetrically.
     local trulyCorrect = isCorrect
     local points, procs = 0, {}
+    -- Hoisted out of the miss branch so the typed entry below can record which
+    -- effect (if any) shielded the streak, keeping recalculateStreaks in sync
+    -- with what the live streak actually did.
+    local miss = { forgiven = false, protected = false }
 
     if isCorrect then
         if self.correctCount == 0 then
@@ -261,7 +265,6 @@ function TypingTrainer:handleInput(char)
         -- The grace and protect effects only ever fire on a miss, so they have
         -- no path through computeKeyScore (which is correct-keystroke-only by
         -- contract). Without this call both effect kinds are inert.
-        local miss = { forgiven = false, protected = false }
         if self.keyboardModel and self.keyboardModel.computeKeyError then
             local ok, result = pcall(function()
                 return self.keyboardModel:computeKeyError(expectedChar, {
@@ -296,6 +299,7 @@ function TypingTrainer:handleInput(char)
         char = char,
         correct = isCorrect,
         trulyCorrect = trulyCorrect,
+        streakViolated = (not miss.forgiven and not miss.protected and not trulyCorrect),
         points = points,
         procs = procs,
     })
@@ -348,7 +352,11 @@ end
 function TypingTrainer:recalculateStreaks()
     local current, longest = 0, 0
     for i = 1, #self.typed do
-        if self.typed[i].correct then
+        -- Key off the streak-violation flag rather than `correct`: a
+        -- protected miss is stored as correct = false but never reset the
+        -- streak live, so counting it as a break here desynced the
+        -- recalculated streak from the one the player was looking at.
+        if not self.typed[i].streakViolated then
             current = current + 1
             if current > longest then longest = current end
         else
