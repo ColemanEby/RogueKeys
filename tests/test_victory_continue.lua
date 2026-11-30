@@ -249,4 +249,67 @@ function T.continue_endless_still_switches_to_round_state_with_reset()
     H.deepEqual(switchCalls, { "roundState" })
 end
 
+-- ---------------------------------------------------------------------------
+-- Leaving towards the menu (the Escape / back-to-menu path) abandons the
+-- finished run, so it must drop it from Context with the same Context.clearRun()
+-- game over uses, instead of leaving a completed run for anything that inspects
+-- Context between runs. These cases exercise the Escape path only; Continue
+-- (Endless) keeps a run and replaces it with the next tier's.
+-- ---------------------------------------------------------------------------
+
+-- Wraps Context.clearRun for one Escape so the test can prove the back-to-menu
+-- path actually calls it. Context is not reloaded between cases, so the real
+-- function is restored before returning.
+local function escapeCapturingClearRun()
+    local original = Context.clearRun
+    local called = false
+    Context.clearRun = function(...)
+        called = true
+        return original(...)
+    end
+    local ok, err = pcall(VictoryState.keypressed, "escape")
+    Context.clearRun = original
+    return ok, err, called
+end
+
+-- (1) back-to-menu with a completed run on Context: no run remains.
+function T.escape_back_to_menu_clears_run_on_context()
+    local run = completedRun(1, 100)
+    H.isTrue(run:isComplete())
+    Context.setRun(run)
+
+    VictoryState.enter({ round = 8 })
+    local ok, err, called = escapeCapturingClearRun()
+
+    H.isTrue(ok, "escape must not error: " .. tostring(err))
+    H.isTrue(called, "back-to-menu must call Context.clearRun()")
+    H.equal(Context.run, nil, "Context must hold no run after back-to-menu")
+    H.deepEqual(switchCalls, { "menuState" })
+end
+
+-- (2) Continue (Endless) keeps a run on Context -- the next tier's -- exactly as
+-- before; the Escape fix must not leak into the endless path.
+function T.continue_endless_clears_run_by_replacing_with_next_tier()
+    Context.setRun(completedRun(1, 100))
+
+    clickContinueEndless()
+
+    H.notEqual(Context.run, nil, "continue must leave a run on Context")
+    H.equal(Context.run:getTier(), 2, "continue must escalate the tier by one")
+    H.deepEqual(switchCalls, { "roundState" })
+end
+
+-- (3) back-to-menu when Context already holds no run: no error, still no run.
+function T.escape_clears_run_with_no_run_on_context_is_no_error()
+    H.equal(Context.run, nil, "precondition: Context starts with no run")
+
+    VictoryState.enter({ round = 8 })
+    local ok, err, called = escapeCapturingClearRun()
+
+    H.isTrue(ok, "back-to-menu with no run must not error: " .. tostring(err))
+    H.isTrue(called, "back-to-menu must still call Context.clearRun() when empty")
+    H.equal(Context.run, nil)
+    H.deepEqual(switchCalls, { "menuState" })
+end
+
 return T
