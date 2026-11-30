@@ -65,6 +65,14 @@ end
 local function abandonRun()
     Context.clearRun()
 
+    -- Abandoning normally happens from the pushed overlay, so the round is
+    -- parked on the overlay stack. Pop it first so the round is restored and
+    -- then exited on the way out instead of being orphaned on the stack by
+    -- the switch below.
+    if type(StateManager.pop) == "function" then
+        pcall(StateManager.pop)
+    end
+
     local ok = pcall(StateManager.switch, "gameOverState")
     if not ok then
         StateManager.switch("menuState")
