@@ -2,21 +2,42 @@
 -- Safety-net menu shown when menuState fails to load. Its whole job is to
 -- still work when something else is broken, so keep its dependency list to
 -- the bare minimum: StateManager and Theme, both of which main.lua already
--- requires successfully before fallbackMenuState is even considered. It does
--- NOT opt into the logical canvas (`logical = true`) -- it needs to render
--- even if Screen/the canvas failed to initialise.
+-- requires successfully before fallbackMenuState is even considered. Context
+-- and Run are guarded requires on top of that list -- without them the menu
+-- still switches, just into a run-less round. It does NOT opt into the logical
+-- canvas (`logical = true`) -- it needs to render even if Screen/the canvas
+-- failed to initialise.
 
 local StateManager = require("engine/stateManager")
 local Theme = require("modules/ui/theme")
+
+-- Run carries the round/tier/mutator contract roundState reads back off
+-- Context.run; without it boss rounds run unmutated and the tier score gates
+-- never scale. Both requires are guarded so a broken module degrades instead of
+-- bricking the only menu the player has left.
+local contextLoaded, Context = pcall(require, "modules/game/context")
+if not contextLoaded then Context = nil end
+local runLoaded, Run = pcall(require, "modules/game/run")
+if not runLoaded then Run = nil end
 
 local FallbackMenuState = {
     name = "FallbackMenuState"
 }
 
+-- Guarded the same way menuState.startRun is: a missing/broken player must not
+-- stop the reset, and a missing Run must not stop the switch.
+local function startGame()
+    if Context then
+        pcall(function() Context.player():resetProgress() end)
+        if Run then
+            pcall(function() Context.setRun(Run.new()) end)
+        end
+    end
+    StateManager.switch("roundState")
+end
+
 local menuItems = {
-    { text = "Start Game", action = function()
-        StateManager.switch("roundState")
-    end },
+    { text = "Start Game", action = startGame },
     { text = "Exit Game", action = function()
         love.event.quit()
     end }
