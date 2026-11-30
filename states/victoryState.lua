@@ -109,8 +109,9 @@ end
 
 -- Advance to the next difficulty tier. Prefers modules/game/run.lua's own
 -- advance if it exposes one, installing the fresh Run it returns as the active
--- run; otherwise keeps rounds going with a raised difficulty scalar stashed on
--- Context.run so at least *something* escalates.
+-- run; otherwise (no run, or a legacy plain-table run without Run methods)
+-- builds a real Run at the escalated tier, because roundState.enter calls
+-- Context.run:getMutators and a plain table would crash there.
 local function continueEndless()
     local run = Context.run
 
@@ -123,10 +124,7 @@ local function continueEndless()
         end
     end
 
-    run = run or {}
-    run.endlessMultiplier = (run.endlessMultiplier or 1.0) * 1.15
-    run.tier = (run.tier or 1) + 1
-    Context.setRun(run)
+    Context.setRun(Run.new({ tier = (run and run.tier or 1) + 1 }))
     StateManager.switch("roundState")
 end
 

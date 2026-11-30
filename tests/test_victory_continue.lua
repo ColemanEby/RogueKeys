@@ -142,16 +142,32 @@ function T.continue_endless_leaves_the_completed_run_untouched()
     H.equal(oldRun:getTier(), 2, "the old run's tier must not be mutated")
 end
 
-function T.continue_endless_fallback_path_is_unmodified()
-    local legacy = { tier = 1 }
-    Context.setRun(legacy)
+-- The fallback path (no run, or a legacy plain-table run without Run methods)
+-- must install a real Run, because roundState.enter calls
+-- Context.run:getMutators(player.currentRound) and a plain table has no such
+-- method. Legacy runs carry a .seed field; when absent the seed comes from
+-- os.time(), which still differs from the completed run's seed.
+local function clickFallback(legacyRun)
+    Context.setRun(legacyRun)
 
     clickContinueEndless()
 
-    H.equal(Context.run, legacy, "fallback keeps the same run object")
-    H.equal(Context.run.tier, 2)
-    H.near(Context.run.endlessMultiplier, 1.15)
+    local newRun = Context.run
+    H.notEqual(newRun, legacyRun, "fallback must replace the plain table with a real Run")
+    H.equal(type(newRun.getMutators), "function",
+        "fallback run must expose the Run method roundState calls")
+    H.equal(newRun:getTier(), 2, "fallback must escalate the tier by +1")
+    H.equal(newRun:getRound(), 1, "fallback run must start fresh at round 1")
+    H.notEqual(newRun.seed, 700, "fallback run must not reuse the completed run's seed")
     H.deepEqual(switchCalls, { "roundState" })
+end
+
+function T.continue_endless_fallback_with_legacy_table_creates_real_run()
+    clickFallback({ tier = 1, seed = 700 })
+end
+
+function T.continue_endless_fallback_with_no_run_creates_real_run()
+    clickFallback(nil)
 end
 
 return T
