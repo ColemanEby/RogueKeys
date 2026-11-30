@@ -113,6 +113,11 @@ end
 -- builds a real Run at the escalated tier, because roundState.enter calls
 -- Context.run:getMutators and a plain table would crash there.
 local function continueEndless()
+    -- roundState.enter reads player.currentRound for difficulty scaling and
+    -- mutator selection, so the player must be rewound to round 1 before the
+    -- switch or the next tier opens on the finished tier's last round.
+    safeCall(Context.player(), "resetProgress")
+
     local run = Context.run
 
     if run and type(run.nextTier) == "function" then

@@ -11,6 +11,7 @@ local Run = require("modules/game/run")
 local T = {}
 
 local switchCalls = {}
+local events = {}
 local VictoryState
 
 local function completedRun(tier, seed)
@@ -50,12 +51,14 @@ end
 function T.setup()
     Context.reset()
     switchCalls = {}
+    events = {}
     package.loaded["engine/stateManager"] = nil
     package.loaded["states/victoryState"] = nil
     local StateManager = require("engine/stateManager")
     VictoryState = require("states/victoryState")
     StateManager.switch = function(name)
         switchCalls[#switchCalls + 1] = name
+        events[#events + 1] = name
     end
 end
 
@@ -168,6 +171,82 @@ end
 
 function T.continue_endless_fallback_with_no_run_creates_real_run()
     clickFallback(nil)
+end
+
+-- In-memory stub so continueEndless's resetProgress() targets a known player
+-- instead of the real save file, and records its call into `events` so the
+-- reset-vs-switch ordering is observable (same convention as the other state
+-- tests). roundState.enter reads player.currentRound, so the reset must land
+-- before the switch or the next tier opens on the finished tier's last round.
+local function stubPlayer()
+    return {
+        currentRound = 8,
+        maxRoundReached = 8,
+        keyboard = { upgrades = {} },
+        resetProgress = function(self)
+            events[#events + 1] = "resetProgress"
+            self.currentRound = 1
+            return self.currentRound
+        end,
+    }
+end
+
+-- The nextTier path must reset the player BEFORE switching to roundState, so
+-- difficulty scaling and mutator selection read the rewound round 1.
+function T.continue_endless_resets_player_before_switching()
+    Context.setPlayer(stubPlayer())
+    Context.setRun(completedRun(1, 100))
+
+    clickContinueEndless()
+
+    H.deepEqual(events, { "resetProgress", "roundState" },
+        "resetProgress must run before switching to roundState")
+end
+
+-- (b) with a mock player, currentRound must be back at 1 after continueEndless.
+function T.continue_endless_resets_current_round_to_one()
+    Context.setPlayer(stubPlayer())
+    Context.setRun(completedRun(1, 100))
+
+    clickContinueEndless()
+
+    H.equal(Context.player().currentRound, 1,
+        "continueEndless must reset the player to round 1 for the next tier")
+end
+
+-- (c) the fresh Run is still created at the incremented tier.
+function T.continue_endless_still_increments_the_tier_with_reset()
+    Context.setPlayer(stubPlayer())
+    Context.setRun(completedRun(2, 600))
+
+    clickContinueEndless()
+
+    H.equal(Context.run:getTier(), 3, "next tier must be the finished tier + 1")
+end
+
+-- (d) the new Run is installed on Context via setRun, not just created.
+function T.continue_endless_installs_new_run_with_reset()
+    Context.setPlayer(stubPlayer())
+    local oldRun = completedRun(1, 100)
+    Context.setRun(oldRun)
+
+    clickContinueEndless()
+
+    local newRun = Context.run
+    H.notEqual(newRun, oldRun, "Context.run must be the freshly installed run")
+    H.equal(newRun:getTier(), 2)
+    H.equal(newRun:getRound(), 1)
+    H.isFalse(newRun:isComplete())
+end
+
+-- (e) the state switch to roundState is unchanged by the reset.
+function T.continue_endless_still_switches_to_round_state_with_reset()
+    Context.setPlayer(stubPlayer())
+    Context.setRun(completedRun(1, 100))
+
+    clickContinueEndless()
+
+    H.deepEqual(switchCalls, { "roundState" })
 end
 
 return T
