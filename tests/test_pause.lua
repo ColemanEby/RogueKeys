@@ -1,8 +1,9 @@
 -- tests/test_pause.lua
 -- Headless coverage for states/pauseState.lua's overlay-stack cleanup: the
--- abandon path must pop the parked round out of StateManager.overlayStack
--- before switching to gameOverState, instead of orphaning it there. Uses
--- plain fake round/gameOver states so no graphics context is needed.
+-- abandon path must take the parked round off StateManager.overlayStack and
+-- exit it (without resuming it) before switching to gameOverState, instead of
+-- orphaning it there. Uses plain fake round/gameOver states so no graphics
+-- context is needed; the last case drives the real roundState.
 
 local H = require("tests/helpers")
 
@@ -68,7 +69,7 @@ return {
         leaveClean(SM)
     end,
 
-    ["abandonRun pops (resumes + exits) the round before entering gameOver"] = function()
+    ["abandonRun exits the parked round without resuming it before entering gameOver"] = function()
         local SM, PauseState = fresh()
         local order = {}
         local stackDepthAtEnter = -1
@@ -93,8 +94,8 @@ return {
         abandonViaKeys(PauseState)
         finishTransition(SM)
 
-        H.deepEqual(order, { "round.resume", "round.exit", "gameOver.enter" },
-            "pop must restore the round (resume) before the switch exits it on the way to gameOver")
+        H.deepEqual(order, { "round.exit", "gameOver.enter" },
+            "the parked round must be exited, never resumed or re-entered, on the way to gameOver")
         H.equal(stackDepthAtEnter, 0, "the overlay stack must be empty by the time gameOver enters")
         leaveClean(SM)
     end,
@@ -134,6 +135,89 @@ return {
             H.equal(SM.current.name, "FakeGameOver")
         end
         leaveClean(SM)
+    end,
+
+    ["the parked round takes no updates or key presses during the abandon fade"] = function()
+        local SM, PauseState = fresh()
+        local updates, keys = 0, 0
+        local round = {
+            name = "FakeRound",
+            update = function() updates = updates + 1 end,
+            keypressed = function() keys = keys + 1 end,
+        }
+        SM.stateCache["gameOverState"] = { name = "FakeGameOver" }
+
+        setupRoundAndPause(SM, PauseState, round)
+        abandonViaKeys(PauseState)
+
+        H.isTrue(SM.transitioning, "the fade to gameOver must be running")
+        H.equal(SM.current, PauseState, "the pause must stay current through the fade")
+        SM.update(0.01) -- a frame inside the fade, before the midpoint swap
+        SM.keypressed("x")
+        H.equal(updates, 0, "the abandoned round must not be updated during the fade")
+        H.equal(keys, 0, "the abandoned round must not receive key presses during the fade")
+
+        finishTransition(SM)
+        H.equal(SM.current.name, "FakeGameOver")
+        leaveClean(SM)
+    end,
+
+    ["clock expired while paused, abandon pays nothing"] = function()
+        local SM, PauseState = fresh()
+        local Context = require("modules/game/context")
+        local PlayerModel = require("modules/player/playerModel")
+
+        -- roundState binds StateManager at load time, so load a private copy
+        -- against this case's manager and put the shared one back afterwards.
+        local sharedRound = package.loaded["states/roundState"]
+        package.loaded["states/roundState"] = nil
+        local RoundState = require("states/roundState")
+        package.loaded["states/roundState"] = sharedRound
+
+        local realGetTime = love.timer.getTime
+        local offset = 0
+        love.timer.getTime = function() return realGetTime() + offset end
+
+        local ok, err = pcall(function()
+            Context.reset()
+            local player = PlayerModel.new()
+            player.save = function() return true end -- keep the case off disk
+            Context.setPlayer(player)
+            local moneyBefore = player.totalMoney
+            local sessionsBefore = #(player.matchHistory or {})
+
+            local resultsEntered = 0
+            SM.stateCache["gameOverState"] = { name = "FakeGameOver" }
+            SM.stateCache["resultsState"] = {
+                name = "FakeResults",
+                enter = function() resultsEntered = resultsEntered + 1 end,
+            }
+
+            SM.switchImmediate(RoundState)
+            SM.textinput("~") -- first keystroke starts the round clock
+            SM.push("pauseState")
+            H.equal(SM.current, PauseState)
+
+            offset = 3600 -- sit in the pause menu far past any time limit
+
+            abandonViaKeys(PauseState)
+            SM.update(0.01) -- a frame inside the fade
+            finishTransition(SM)
+            SM.update(0.01)
+            finishTransition(SM)
+
+            H.equal(SM.current.name, "FakeGameOver", "abandon must land on game over, not results")
+            H.equal(resultsEntered, 0, "the abandoned round must not finish into the results screen")
+            H.equal(player.totalMoney, moneyBefore, "abandoning a run must never pay out")
+            H.equal(#(player.matchHistory or {}), sessionsBefore, "no session may be recorded")
+            H.isTrue(Context.peekPendingResults() == nil, "no results may be left pending")
+            H.equal(#SM.overlayStack, 0)
+        end)
+
+        love.timer.getTime = realGetTime
+        Context.reset()
+        leaveClean(SM)
+        if not ok then error(err, 0) end
     end,
 
     ["abandonRun with no pop API still degrades to a plain switch"] = function()

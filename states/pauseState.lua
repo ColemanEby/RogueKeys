@@ -66,11 +66,13 @@ local function abandonRun()
     Context.clearRun()
 
     -- Abandoning normally happens from the pushed overlay, so the round is
-    -- parked on the overlay stack. Pop it first so the round is restored and
-    -- then exited on the way out instead of being orphaned on the stack by
-    -- the switch below.
-    if type(StateManager.pop) == "function" then
-        pcall(StateManager.pop)
+    -- parked on the overlay stack. Drop it from the stack and exit it without
+    -- resuming it: StateManager.pop() would make the round the live state for
+    -- the length of the fade, and a round whose clock ran out during the pause
+    -- would then finish and pay out. The pause stays current through the fade.
+    local under = table.remove(StateManager.overlayStack)
+    if under and under.exit then
+        pcall(under.exit)
     end
 
     local ok = pcall(StateManager.switch, "gameOverState")
