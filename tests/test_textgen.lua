@@ -206,4 +206,63 @@ function T.load_paragraphs_only_blank_lines_yields_none()
     end)
 end
 
+-- getLongText must honor opts.seed on the loaded-paragraph selection path, not
+-- just the generateParagraph fallback. Stage several distinct paragraphs and
+-- force loaded so getLongText does not reload (and duplicate) them.
+local MANY_PARAGRAPHS =
+    "alpha paragraph\n\nbravo paragraph\n\ncharlie paragraph\n\ndelta paragraph\n\necho paragraph\n\nfoxtrot paragraph"
+
+function T.getLongText_hard_seed_is_deterministic_across_loaded_paragraphs()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+        local a = TextGenerator:getLongText("hard", 3, { seed = 42 })
+        local b = TextGenerator:getLongText("hard", 3, { seed = 42 })
+        H.equal(a, b, "seed=42 must select the same loaded paragraph twice")
+    end)
+end
+
+function T.getLongText_hard_different_seeds_differ_on_loaded_paragraphs()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+        local a = TextGenerator:getLongText("hard", 3, { seed = 99 })
+        local b = TextGenerator:getLongText("hard", 3, { seed = 100 })
+        H.notEqual(a, b, "seeds 99 and 100 should select different paragraphs")
+    end)
+end
+
+function T.getLongText_hard_nil_seed_still_works_with_loaded_paragraphs()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+        local ok, text = pcall(function()
+            return TextGenerator:getLongText("hard", 3, { seed = nil })
+        end)
+        H.isTrue(ok, "nil-seed getLongText must not error on the loaded path")
+        H.isTrue(type(text) == "string" and #text > 0,
+            "nil-seed getLongText must still return a paragraph string")
+    end)
+end
+
+function T.getLongText_hard_seed_is_deterministic_when_generating()
+    TextGenerator:reset()
+    H.equal(#TextGenerator.paragraphs, 0, "expected no loaded paragraphs")
+    local a = TextGenerator:getLongText("hard", 3, { seed = 42 })
+    local b = TextGenerator:getLongText("hard", 3, { seed = 42 })
+    H.equal(a, b, "empty-paragraph fall-through must be seed-deterministic")
+end
+
+function T.getLongText_loaded_paragraph_seed_does_not_perturb_global_rng()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+
+        love.math.setRandomSeed(999)
+        local before = love.math.random(1, 1000000)
+
+        love.math.setRandomSeed(999)
+        TextGenerator:getLongText("hard", 3, { seed = 42 })
+        local after = love.math.random(1, 1000000)
+
+        H.equal(before, after, "seeded loaded-paragraph selection must not touch global RNG")
+    end)
+end
+
 return T

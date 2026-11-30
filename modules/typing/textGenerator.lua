@@ -455,14 +455,14 @@ function TextGenerator:getLongText(difficulty, sentenceCount, opts)
         end
     end
 
+    local rng = opts.seed ~= nil and love.math.newRandomGenerator(opts.seed) or nil
+
     -- Only reachable once data/paragraphs.txt ships; otherwise falls through
     -- to generation below, same real-asset-else-placeholder pattern used
     -- everywhere else in the project.
     if resolvedKey == "hard" and #self.paragraphs > 0 then
-        return self.paragraphs[love.math.random(#self.paragraphs)]
+        return self.paragraphs[rrandom(rng, #self.paragraphs)]
     end
-
-    local rng = opts.seed ~= nil and love.math.newRandomGenerator(opts.seed) or nil
 
     return self:generateParagraph({
         sentenceCount = sentenceCount,
