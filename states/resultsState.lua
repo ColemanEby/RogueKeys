@@ -82,8 +82,12 @@ local function buildButtons()
     local buttons = {}
     buttons[#buttons + 1] = { key = "s", label = "[S] Shop", action = goToShop }
 
+    -- The won-screen case: passed round whose Run reports complete. This is the
+    -- exact condition that routes Continue to victoryState below.
+    local routesToVictory = results.passed and runIsComplete()
+
     if results.passed then
-        if runIsComplete() then
+        if routesToVictory then
             buttons[#buttons + 1] = { key = "n", label = "[N] Continue", action = goToVictory }
         else
             buttons[#buttons + 1] = { key = "n", label = "[N] Next Round", action = goToNextRound }
@@ -92,7 +96,11 @@ local function buildButtons()
         buttons[#buttons + 1] = { key = "n", label = "[N] Continue", action = goToGameOver }
     end
 
-    buttons[#buttons + 1] = { key = "a", label = "[A] Abandon Run", action = goToGameOver }
+    -- A won run has no run left to abandon; sending a just-won player to Game
+    -- Over would be wrong, so Abandon Run is dropped exactly on this case.
+    if not routesToVictory then
+        buttons[#buttons + 1] = { key = "a", label = "[A] Abandon Run", action = goToGameOver }
+    end
     return buttons
 end
 
@@ -110,6 +118,10 @@ end
 
 function ResultsState.getMoneyShown()
     return moneyShown
+end
+
+function ResultsState.getButtons()
+    return buildButtons()
 end
 
 function ResultsState.update(dt)
