@@ -320,14 +320,16 @@ function PlayerModel:markDirty()
     self.dirty = true
 end
 
--- Add money to the player's total
+-- Credit the wallet (totalMoney) only. The lifetime stats.moneyEarned and the
+-- run-scoped runStats.moneyEarned are bumped by endSession() in the same
+-- onComplete flow (see states/roundState.lua); bumping them here too
+-- double-counted every round's earnings.
 function PlayerModel:addMoney(amount)
     if not amount or type(amount) ~= "number" or amount <= 0 then
         return self.totalMoney
     end
 
     self.totalMoney = self.totalMoney + amount
-    self.stats.moneyEarned = (self.stats.moneyEarned or 0) + amount
     self:markDirty()
 
     return self.totalMoney

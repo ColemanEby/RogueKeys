@@ -343,6 +343,55 @@ function T.stat_reads_survive_a_save_missing_fields_entirely()
     end)
 end
 
+-- One completed round, exactly as states/roundState.lua's onComplete drives
+-- the model: endSession(stats) carries the round's moneyEarned, then
+-- addMoney(moneyEarned) credits the wallet. Regression guard for the bug
+-- where both bumped lifetime stats.moneyEarned and every round counted twice.
+local function simulateRound(player, moneyEarned)
+    player:startSession()
+    player:endSession({ moneyEarned = moneyEarned })
+    player:addMoney(moneyEarned)
+end
+
+function T.moneyEarned_not_double_counted_by_endSession_plus_addMoney()
+    local player = PlayerModel.new()
+    simulateRound(player, 50)
+
+    H.equal(player.stats.moneyEarned, 50,
+        "one round of 50 must bump lifetime stats.moneyEarned by exactly 50")
+end
+
+function T.moneyEarned_not_double_counted_across_two_rounds()
+    local player = PlayerModel.new()
+    simulateRound(player, 50)
+    simulateRound(player, 50)
+
+    H.equal(player.stats.moneyEarned, 100,
+        "two rounds of 50 must total 100 in lifetime stats.moneyEarned")
+end
+
+function T.runStats_moneyEarned_matches_the_sum_of_round_earnings()
+    local player = PlayerModel.new()
+    simulateRound(player, 50)
+    simulateRound(player, 75)
+
+    H.equal(player:getRunStats().moneyEarned, 125,
+        "runStats.moneyEarned must equal the sum of the round earnings")
+    H.equal(player.stats.moneyEarned, 125,
+        "lifetime stats.moneyEarned must track the same 50 + 75 total")
+end
+
+function T.addMoney_after_endSession_still_credits_the_wallet()
+    local player = PlayerModel.new()
+    local startingBalance = player.totalMoney
+
+    simulateRound(player, 50)
+    simulateRound(player, 75)
+
+    H.equal(player.totalMoney, startingBalance + 125,
+        "wallet balance must still receive every round's earnings")
+end
+
 function T.spendMoney_guards_reject_zero_and_negative_amounts()
     -- spendMoney's guard must match addMoney's shape: nil, non-numbers and
     -- amounts <= 0 all return false with no side effects. A negative amount
