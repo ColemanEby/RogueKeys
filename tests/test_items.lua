@@ -344,6 +344,65 @@ function T.keyboardModel_installItem_replaces_same_kind_but_stacks_different_kin
     H.isTrue(ids.crit_a, "a different-kind item should still be present")
 end
 
+function T.keyboardModel_getKeyItem_returns_nil_when_nothing_is_installed()
+    local kb = KeyboardModel.new("qwerty")
+    H.equal(kb:getKeyItem("a"), nil, "an empty board has no item on any key")
+end
+
+function T.keyboardModel_getKeyItem_returns_the_item_installed_on_a_key()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "flat_e", key = "e", rarity = "rare",
+        capVariant = "doubleshot", switchType = "clicky", effect = { kind = "flat", value = 0.3 }, cost = 40 })
+
+    local item = kb:getKeyItem("e")
+    H.isTrue(item ~= nil, "installing an item should make getKeyItem find it")
+    H.equal(item.id, "flat_e")
+
+    -- An untouched key still returns nil, and getItemsOnKey keeps returning
+    -- the full list for callers that want every kind on the key.
+    H.equal(kb:getKeyItem("r"), nil)
+    H.equal(#kb:getItemsOnKey("e"), 1)
+end
+
+function T.keyboardModel_getKeyItem_normalises_uppercase_input()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "crit_e", key = "e", rarity = "epic",
+        capVariant = "artisan", switchType = "linear", effect = { kind = "crit", value = 0.2 }, cost = 55 })
+
+    -- The view hands over whatever the layout displays ("E"), the model keys
+    -- are stored lowercase.
+    local item = kb:getKeyItem("E")
+    H.isTrue(item ~= nil, "uppercase lookup must match the lowercase key")
+    H.equal(item.id, "crit_e")
+    H.equal(kb:getKeyItem("e").id, "crit_e")
+end
+
+function T.keyboardModel_getKeyItem_returns_the_first_item_when_a_key_stacks()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "flat_e", key = "e", rarity = "common",
+        capVariant = "plain", switchType = "linear", effect = { kind = "flat", value = 0.3 }, cost = 15 })
+    kb:installItem({ id = "crit_e", key = "e", rarity = "rare",
+        capVariant = "doubleshot", switchType = "clicky", effect = { kind = "crit", value = 0.2 }, cost = 40 })
+
+    local item = kb:getKeyItem("e")
+    H.isTrue(item ~= nil, "a stacked key must still report an item")
+    H.contains(kb:getItemsOnKey("e"), item, "getKeyItem must hand back one of the installed items")
+end
+
+function T.keyboardModel_getKeyItem_result_has_the_renderer_contract_shape()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "brace_f", key = "f", rarity = "uncommon",
+        capVariant = "dyesub", switchType = "tactile", effect = { kind = "protect", value = 1 }, cost = 28 })
+
+    local item = kb:getKeyItem("f")
+    H.hasKeys(item, { "id", "key", "rarity", "effect" }, "getKeyItem result shape")
+    H.equal(item.key, "f", "installed keys are stored lowercase")
+    H.isTrue(Rarity.index(item.rarity) ~= nil, "installed rarity must be a known tier")
+    H.isType(item.effect, "table")
+    H.isTrue(VALID_KINDS[item.effect.kind], "effect.kind " .. tostring(item.effect.kind))
+    H.isType(item.effect.value, "number")
+end
+
 function T.keyboardModel_getTotalMultiplier_reflects_installed_rarity()
     local kb = KeyboardModel.new("qwerty")
     H.near(kb:getTotalMultiplier(), 1.0)

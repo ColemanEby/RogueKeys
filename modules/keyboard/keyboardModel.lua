@@ -370,6 +370,15 @@ function KeyboardModel:getItemsOnKey(key)
     return result
 end
 
+-- The single item the renderer should draw on a key. A key can physically
+-- carry several kinds at once (see installItem's stacking rule), so this
+-- deliberately hands back just the first one -- keyboardView's resolveKeySpec
+-- wants one rarity/capVariant/switchType triple, not a list.
+function KeyboardModel:getKeyItem(key)
+    local items = self:getItemsOnKey(key)
+    return items[1]
+end
+
 function KeyboardModel:getInstalledIdSet()
     local set = {}
     for _, item in ipairs(self:getInstalled()) do
