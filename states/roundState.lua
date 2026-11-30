@@ -58,6 +58,7 @@ function RoundState.enter()
         difficulty = difficulty,
         displayName = "Round " .. player.currentRound,
         keyboardModel = player.keyboard,
+        round = player.currentRound,
         onComplete = function(stats)
             local moneyEarned = RoundState.calculateMoney(stats.score)
             stats.moneyEarned = moneyEarned
