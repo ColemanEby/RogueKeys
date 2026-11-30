@@ -33,8 +33,23 @@ function RoundState.enter()
     player:startSession()
 
     local difficulty = player:getCurrentDifficulty()
+
+    -- Feed the active run's mutators for this round in up front: they shape BOTH
+    -- the text generator (timed_burst shortens, decaying_text drops trailing
+    -- punctuation) and the trainer (gameplay mechanics). Run exposes them through
+    -- getMutators(round) (empty on normal rounds, one id on boss rounds), not a
+    -- .mutators field, so read them from the round the player is on rather than a
+    -- stale table reference. Absent run -> nil, which both consumers handle.
+    local runMutators
+    if Context.run then
+        runMutators = Context.run:getMutators(player.currentRound)
+    end
+
     local ok, generated = pcall(function()
-        return TextGenerator:getRandomText(difficulty)
+        return TextGenerator:getRandomText(difficulty, {
+            round = player.currentRound,
+            mutators = runMutators,
+        })
     end)
     local text = (ok and generated) or sampleText
 
@@ -67,15 +82,11 @@ function RoundState.enter()
         end,
     }
 
-    -- Feed the active run's mutators for this round into the trainer. Run
-    -- exposes them through getMutators(round) (empty on normal rounds, one id
-    -- on boss rounds), not a .mutators field, so read them from the round the
-    -- player is on rather than a stale table reference.
-    if Context.run then
-        local runMutators = Context.run:getMutators(player.currentRound)
-        if #runMutators > 0 then
-            options.mutators = runMutators
-        end
+    -- Pass the same round mutators the text generator saw on to the trainer so
+    -- gameplay mechanics (no_backspace, timed_burst clock, decaying fade) stay in
+    -- sync with the text it is showing.
+    if runMutators and #runMutators > 0 then
+        options.mutators = runMutators
     end
 
     trainer = TypingTrainer.new(options)
