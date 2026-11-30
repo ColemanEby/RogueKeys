@@ -108,14 +108,16 @@ local function layoutButtons(list)
 end
 
 -- Advance to the next difficulty tier. Prefers modules/game/run.lua's own
--- advance if it exposes one; otherwise keeps rounds going with a raised
--- difficulty scalar stashed on Context.run so at least *something* escalates.
+-- advance if it exposes one, installing the fresh Run it returns as the active
+-- run; otherwise keeps rounds going with a raised difficulty scalar stashed on
+-- Context.run so at least *something* escalates.
 local function continueEndless()
     local run = Context.run
 
     if run and type(run.nextTier) == "function" then
-        local ok = pcall(run.nextTier, run)
-        if ok then
+        local ok, nextRun = pcall(run.nextTier, run)
+        if ok and nextRun then
+            Context.setRun(nextRun)
             StateManager.switch("roundState")
             return
         end
