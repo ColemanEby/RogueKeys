@@ -433,6 +433,32 @@ function T.keyboardModel_computeKeyScore_echo_bank_is_shared_between_keys()
     H.equal(kb.roundState.echoBank, 0)
 end
 
+-- An echo item sitting on a vowel key (keyTag "any" allows it): the press pays
+-- out what was banked before it, and its own deposit stays banked for the
+-- next vowel. It must not deposit and drain in the same press.
+function T.keyboardModel_computeKeyScore_echo_item_on_a_vowel_key_keeps_its_own_deposit_banked()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "echo_s", key = "s", rarity = "common",
+        capVariant = "plain", switchType = "linear", effect = { kind = "echo", value = 0.3 }, cost = 30 })
+    kb:installItem({ id = "echo_a", key = "a", rarity = "common",
+        capVariant = "plain", switchType = "linear", effect = { kind = "echo", value = 0.2 }, cost = 30 })
+
+    -- First vowel press with an empty bank: nothing to pay, deposit is banked.
+    local points, procs = kb:computeKeyScore("a", { round = 1, isVowel = true })
+    H.near(points, 1.0, 1e-9, "an empty bank pays nothing; the press's own deposit is not a same-press bonus")
+    H.isFalse(procs.echo)
+    H.near(kb.roundState.echoBank, 0.2, 1e-9)
+
+    kb:computeKeyScore("s", { round = 1 })
+    H.near(kb.roundState.echoBank, 0.5, 1e-9)
+
+    -- Second vowel press: pays the earlier 0.5, banks its own 0.2 again.
+    points, procs = kb:computeKeyScore("a", { round = 1, isVowel = true })
+    H.near(points, 1.5, 1e-9, "base score + what was banked before this press")
+    H.isTrue(procs.echo)
+    H.near(kb.roundState.echoBank, 0.2, 1e-9, "this press's own contribution stays banked")
+end
+
 function T.keyboardModel_computeKeyScore_sums_installed_item_effects()
     local kb = KeyboardModel.new("qwerty")
     kb:installItem({ id = "flat_e", key = "e", rarity = "common",
