@@ -144,4 +144,66 @@ function T.no_double_spaces_or_stray_whitespace()
     end
 end
 
+-- loadParagraphs reads data/paragraphs.txt via love.filesystem. The repo ships
+-- no such file, so each case stages a known one in the isolated save dir and
+-- removes it afterwards. createDirectory guarantees the parent exists in the
+-- save dir even though a source-side data/ dir makes FileManager skip creating
+-- it there (getInfo finds the source copy first).
+local PARAGRAPHS_PATH = "data/paragraphs.txt"
+
+local function withParagraphs(content, body)
+    love.filesystem.createDirectory("data")
+    love.filesystem.remove(PARAGRAPHS_PATH)
+    TextGenerator:reset()
+
+    H.isTrue(love.filesystem.write(PARAGRAPHS_PATH, content),
+        "could not stage " .. PARAGRAPHS_PATH .. " for the test")
+
+    local ok, err = pcall(function()
+        TextGenerator:loadParagraphs()
+        body()
+    end)
+
+    love.filesystem.remove(PARAGRAPHS_PATH)
+    TextGenerator:reset()
+
+    if not ok then error(err, 0) end
+end
+
+function T.load_paragraphs_captures_final_paragraph_without_trailing_blank_line()
+    withParagraphs("para one\n\npara two\n\npara three", function()
+        H.equal(#TextGenerator.paragraphs, 3,
+            "final paragraph with no trailing blank line must not be dropped")
+        H.equal(TextGenerator.paragraphs[3], "para three")
+    end)
+end
+
+function T.load_paragraphs_single_paragraph_without_trailing_blank_line()
+    withParagraphs("solo paragraph", function()
+        H.equal(#TextGenerator.paragraphs, 1)
+        H.equal(TextGenerator.paragraphs[1], "solo paragraph")
+    end)
+end
+
+function T.load_paragraphs_two_paragraphs_last_without_trailing_blank_line()
+    withParagraphs("first para\n\nsecond para", function()
+        H.equal(#TextGenerator.paragraphs, 2)
+        H.equal(TextGenerator.paragraphs[2], "second para")
+    end)
+end
+
+function T.load_paragraphs_with_trailing_blank_line_not_duplicated()
+    withParagraphs("one\n\ntwo\n\n", function()
+        H.equal(#TextGenerator.paragraphs, 2,
+            "trailing blank line must not add a phantom paragraph")
+        H.equal(TextGenerator.paragraphs[2], "two")
+    end)
+end
+
+function T.load_paragraphs_only_blank_lines_yields_none()
+    withParagraphs("\n\n\n\n", function()
+        H.equal(#TextGenerator.paragraphs, 0)
+    end)
+end
+
 return T

@@ -206,10 +206,28 @@ function TextGenerator:loadParagraphs()
         return false
     end
 
-    for paragraph in content:gmatch("([^\n\r]+)\r?\n\r?\n") do
+    -- Paragraphs are separated by blank lines. The separator pattern needs a
+    -- trailing blank line after each paragraph, so it never matches a final
+    -- paragraph that ends at EOF with no blank line; that tail is recovered
+    -- from `pos` once the loop stops.
+    local SEPARATOR_PATTERN = "([^\n\r]+)\r?\n\r?\n"
+    local TAIL_PATTERN = "([^\n\r]+)"
+
+    local pos = 1
+    while true do
+        local matchStart, matchEnd, paragraph = content:find(SEPARATOR_PATTERN, pos)
+        if not matchStart then
+            break
+        end
         if #paragraph > 0 then
             table.insert(self.paragraphs, paragraph)
         end
+        pos = matchEnd + 1
+    end
+
+    local _, _, tail = content:find(TAIL_PATTERN, pos)
+    if tail and #tail > 0 then
+        table.insert(self.paragraphs, tail)
     end
 
     if _G.DEBUG_MODE then print("TextGenerator: loaded " .. #self.paragraphs .. " paragraphs") end
