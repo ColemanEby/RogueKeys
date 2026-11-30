@@ -374,4 +374,79 @@ function T.absent_run_survives_the_round_handoff()
     leaveRound()
 end
 
+-- The gate handed to resultsState must be Run:submitScore's answer, not the
+-- player's legacy curve: Run raises gates 25% per endless tier and the player
+-- model knows nothing about tiers, so reading them separately let results show
+-- a pass the run had already failed. The literals below are asserted on purpose
+-- -- recomputing them from Run would let a changed multiplier slip through.
+local PLAYER_CURVE_ROUND_ONE_GATE = 20
+local TIER_TWO_ROUND_ONE_GATE = 25
+
+function T.tier_one_run_gate_is_unchanged_at_twenty()
+    completeRound(Run.new({ seed = 42, tier = 1 }), 1, PLAYER_CURVE_ROUND_ONE_GATE)
+
+    local pending = Context.peekPendingResults()
+    H.isTrue(pending.passed, "a tier-1 score on the gate must pass")
+    H.equal(pending.requiredScore, PLAYER_CURVE_ROUND_ONE_GATE,
+        "tier 1 must still report the base gate")
+    leaveRound()
+end
+
+function T.tier_two_run_gate_overrides_the_player_curve()
+    -- Player gate at round 1 is 20; tier 2 demands 25, so 22 fails.
+    completeRound(Run.new({ seed = 42, tier = 2 }), 1, 22)
+
+    local pending = Context.peekPendingResults()
+    H.isFalse(pending.passed,
+        "a score under the tier-2 gate must not be reported as a pass")
+    H.equal(pending.requiredScore, TIER_TWO_ROUND_ONE_GATE,
+        "results must show the tier-adjusted gate, not the player curve")
+    leaveRound()
+end
+
+function T.an_already_failed_run_keeps_failing_a_high_score()
+    -- submitScore echoes state once the run is over: the results screen must not
+    -- resurrect the pass from the raw score.
+    local run = Run.new({ seed = 42, tier = 1 })
+    run.failed = true
+
+    completeRound(run, 1, 999)
+
+    H.isFalse(Context.peekPendingResults().passed,
+        "a score submitted to a failed run must stay a fail")
+    leaveRound()
+end
+
+function T.bare_table_run_falls_back_to_the_player_gate()
+    -- A restored save can hand back a plain table, which reports no gate of its
+    -- own, so the player curve is all onComplete has to go on.
+    for _, score in ipairs({ PLAYER_CURVE_ROUND_ONE_GATE, PLAYER_CURVE_ROUND_ONE_GATE - 1 }) do
+        Context.reset()
+        local player = PlayerModel.new()
+        player.currentRound = 1
+        Context.setPlayer(player)
+        Context.setRun({ tier = 1 })
+        RoundState.enter()
+
+        local playerGate = player:getRequiredScore()
+        RoundState.getTrainer().onComplete({ score = score })
+
+        local pending = Context.peekPendingResults()
+        H.equal(pending.requiredScore, playerGate, "a bare-table run must report the player gate")
+        H.equal(pending.passed, score >= playerGate,
+            "a bare-table run must be gated by the player curve, score " .. score)
+        leaveRound()
+    end
+end
+
+function T.absent_run_falls_back_to_the_player_gate()
+    completeRound(nil, 1, PLAYER_CURVE_ROUND_ONE_GATE)
+
+    local pending = Context.peekPendingResults()
+    H.isTrue(pending.passed, "with no run the player gate must still pass its own score")
+    H.equal(pending.requiredScore, PLAYER_CURVE_ROUND_ONE_GATE,
+        "with no run the player gate must be what is reported")
+    leaveRound()
+end
+
 return T
