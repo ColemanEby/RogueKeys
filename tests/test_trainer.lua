@@ -90,6 +90,52 @@ function T.accuracy_wpm_apm_formulas_for_known_inputs()
     H.near(trainer:getAPM(), (10 / 60) * 60, 0.05)
 end
 
+function T.accuracy_is_perfect_with_only_correct_keystrokes()
+    local trainer = TypingTrainer.new({ text = "abcde" })
+    for _, c in ipairs({ "a", "b", "c", "d", "e" }) do
+        trainer:handleInput(c)
+    end
+    H.equal(trainer.mistakes, 0)
+    H.near(trainer:getAccuracy(), 100, 0.01)
+end
+
+function T.accuracy_drops_below_perfect_with_a_real_mistake()
+    local trainer = TypingTrainer.new({ text = "abcdef" })
+    for _, c in ipairs({ "a", "b", "c", "d", "e" }) do
+        trainer:handleInput(c)
+    end
+    trainer:handleInput("x") -- wrong where "f" was expected: a real mistake
+    H.equal(trainer.mistakes, 1)
+    H.near(trainer:getAccuracy(), (6 - 1) / 6 * 100, 0.01)
+    H.isTrue(trainer:getAccuracy() < 100, "a real mistake must drop accuracy below 100")
+end
+
+function T.accuracy_stays_perfect_when_a_miss_is_grace_forgiven()
+    local trainer = TypingTrainer.new({ text = "abcdef", keyboardModel = keyboardWithGrace("f") })
+    for _, c in ipairs({ "a", "b", "c", "d", "e" }) do
+        trainer:handleInput(c)
+    end
+    trainer:handleInput("x") -- wrong where "f" was expected: grace forgives it
+    H.equal(trainer.mistakes, 0, "the miss should have been forgiven")
+    H.equal(trainer.correctCount, 5, "a forgiven keystroke must not count toward correctCount")
+    H.near(trainer:getAccuracy(), 100, 0.01)
+end
+
+function T.accuracy_with_correct_error_and_forgiven_entries_matches_expected()
+    local trainer = TypingTrainer.new({ text = "abcdefg", keyboardModel = keyboardWithGrace("c") })
+    trainer:handleInput("a") -- correct
+    trainer:handleInput("b") -- correct
+    trainer:handleInput("x") -- expected "c": grace forgives
+    trainer:handleInput("d") -- correct
+    trainer:handleInput("e") -- correct
+    trainer:handleInput("y") -- expected "f": a real mistake
+    trainer:handleInput("g") -- correct
+    H.equal(trainer.correctCount, 5)
+    H.equal(trainer.mistakes, 1)
+    H.equal(#trainer.typed, 7)
+    H.near(trainer:getAccuracy(), (7 - 1) / 7 * 100, 0.01)
+end
+
 -- Backspace / streak bookkeeping -------------------------------------------
 
 function T.backspace_restores_streak_without_inflating_longest()

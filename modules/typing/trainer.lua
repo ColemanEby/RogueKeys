@@ -408,7 +408,11 @@ end
 function TypingTrainer:getAccuracy()
     local total = #self.typed
     if total == 0 then return 0 end
-    return (self.correctCount / total) * 100
+    -- Count from mistakes rather than correctCount: a grace-forgiven miss is
+    -- stored as correct = false-ish for WPM purposes (it never incremented
+    -- correctCount) but costs no mistake and renders green, so it must not
+    -- drag accuracy down. mistakes excludes forgiven entries (see handleInput).
+    return ((total - self.mistakes) / total) * 100
 end
 
 function TypingTrainer:getAPM()
