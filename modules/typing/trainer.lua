@@ -352,15 +352,16 @@ end
 function TypingTrainer:recalculateStreaks()
     local current, longest = 0, 0
     for i = 1, #self.typed do
-        -- Key off the streak-violation flag rather than `correct`: a
-        -- protected miss is stored as correct = false but never reset the
-        -- streak live, so counting it as a break here desynced the
-        -- recalculated streak from the one the player was looking at.
-        if not self.typed[i].streakViolated then
+        -- Three-way, mirroring what handleInput does live: a plain miss
+        -- resets the streak, a truly correct keystroke extends it, and a
+        -- protected or grace-forgiven miss leaves it exactly where it was
+        -- (it neither breaks the streak nor counts as a hit).
+        local entry = self.typed[i]
+        if entry.streakViolated then
+            current = 0
+        elseif entry.trulyCorrect then
             current = current + 1
             if current > longest then longest = current end
-        else
-            current = 0
         end
     end
     self.currentStreak = current

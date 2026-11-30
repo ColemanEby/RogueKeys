@@ -194,8 +194,10 @@ end
 
 -- Backspace vs. protected misses (streak bookkeeping) ------------------------
 -- A protected miss is stored with correct = false (it still costs a mistake)
--- but never reset the live streak, so recalculateStreaks must count it via
--- the streakViolated flag instead of breaking on it.
+-- but never reset the live streak, so recalculateStreaks must not break on it.
+-- Nor may it count it as a hit: live, a protected miss leaves the streak
+-- exactly where it was, and the recalculated value has to equal the value
+-- pure live play showed at that point.
 
 function T.backspace_after_a_protected_miss_keeps_the_recalculated_streak()
     local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithProtect("b") })
@@ -208,9 +210,9 @@ function T.backspace_after_a_protected_miss_keeps_the_recalculated_streak()
     trainer:handleInput("c") -- correct, streak 2
 
     trainer:backspace() -- undo the correct keystroke; the protected miss stays in history
-    H.equal(trainer.currentStreak, 2,
-        "backspace recalculation must not break the streak at a protected miss")
-    H.equal(trainer.longestStreak, 2)
+    H.equal(trainer.currentStreak, 1,
+        "backspace recalculation must give the live value: not broken, not inflated")
+    H.equal(trainer.longestStreak, 1)
     H.equal(trainer.mistakes, 1, "backspacing a correct keystroke must not touch the mistake count")
 end
 
@@ -238,12 +240,12 @@ function T.backspacing_all_the_way_out_of_a_protected_miss_shrinks_the_streak_st
     H.equal(trainer.longestStreak, 3)
 
     trainer:backspace() -- undo "d"
-    H.equal(trainer.currentStreak, 3)
-    H.equal(trainer.longestStreak, 3)
+    H.equal(trainer.currentStreak, 2, "same as the live streak before \"d\" was typed")
+    H.equal(trainer.longestStreak, 2)
 
     trainer:backspace() -- undo "c"; history is now "a" + the protected miss
-    H.equal(trainer.currentStreak, 2, "the protected miss stays inside the streak while it is in history")
-    H.equal(trainer.longestStreak, 2)
+    H.equal(trainer.currentStreak, 1, "the protected miss neither breaks nor extends the streak")
+    H.equal(trainer.longestStreak, 1)
 
     trainer:backspace() -- undo the protected miss itself
     H.equal(trainer.currentStreak, 1)
@@ -270,9 +272,28 @@ function T.mixed_protected_and_regular_misses_only_reset_the_streak_at_regular_p
     H.equal(trainer.currentStreak, 0, "the regular miss must still cap the recalculated streak at zero")
 
     trainer:backspace() -- undo the regular miss; history is now "a" + the protected miss
-    H.equal(trainer.currentStreak, 2,
-        "removing the regular miss must leave the protected miss inside the streak")
-    H.equal(trainer.longestStreak, 2)
+    H.equal(trainer.currentStreak, 1,
+        "removing the regular miss must leave the streak at its live value before that miss")
+    H.equal(trainer.longestStreak, 1)
+end
+
+function T.backspace_recalculation_matches_live_streak_across_a_grace_forgiven_miss()
+    local trainer = TypingTrainer.new({ text = "abcdef", keyboardModel = keyboardWithGrace("b") })
+
+    trainer:handleInput("a") -- correct, streak 1
+    trainer:handleInput("q") -- forgiven miss (expected "b"): streak unchanged
+    local liveAfterForgiven = trainer.currentStreak
+    trainer:handleInput("c") -- correct
+    local liveAfterC = trainer.currentStreak
+    H.equal(liveAfterC, liveAfterForgiven + 1)
+
+    trainer:handleInput("d")
+    trainer:backspace() -- undo "d": must land on the live value seen after "c"
+    H.equal(trainer.currentStreak, liveAfterC,
+        "a forgiven miss must not be counted as a hit by the recalculation")
+
+    trainer:backspace() -- undo "c"
+    H.equal(trainer.currentStreak, liveAfterForgiven)
 end
 
 -- Scoring: fallback vs. computeKeyScore contract ----------------------------
