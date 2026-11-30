@@ -353,6 +353,12 @@ function VictoryState.keypressed(key)
             b.action()
         end
     elseif key == "escape" then
+        -- Back to the menu abandons the finished run, so drop it from Context
+        -- (the same Context.clearRun() game over uses) instead of leaving a
+        -- completed run visible to anything that inspects Context in between
+        -- runs. Continue (Endless) is the only path that keeps a run, and it
+        -- replaces it via setRun rather than this branch.
+        Context.clearRun()
         StateManager.switch("menuState")
     end
 end
