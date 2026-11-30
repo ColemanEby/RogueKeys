@@ -244,6 +244,7 @@ function PlayerModel:endSession(sessionStats)
         if sessionStats.wpm then matchData.wpm = sessionStats.wpm end
         local oldBestWPM = self.stats.bestWPM or 0
         bumpMax(self.stats, "bestWPM", sessionStats.wpm)
+        bumpMax(self.runStats, "bestWPM", sessionStats.wpm)
         local newBestWPM = self.stats.bestWPM or 0
         if oldBestWPM < 60 and newBestWPM >= 60 then
             Steam.unlockAchievement("WPM_60")
@@ -257,6 +258,7 @@ function PlayerModel:endSession(sessionStats)
 
         if sessionStats.accuracy then matchData.accuracy = sessionStats.accuracy end
         bumpMax(self.stats, "bestAccuracy", sessionStats.accuracy)
+        bumpMax(self.runStats, "bestAccuracy", sessionStats.accuracy)
 
         bumpMax(self.stats, "bestStreak", sessionStats.longestStreak)
         bumpMax(self.runStats, "bestStreak", sessionStats.longestStreak)
