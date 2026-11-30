@@ -362,4 +362,20 @@ function T.start_game_without_the_context_module_still_switches()
     H.equal(Context.run, nil, "no Run is installed when the Context module is missing")
 end
 
+-- Start Game from the fallback menu clears per-run keyboard state too.
+function T.start_game_resets_keyboard_run_state()
+    local resets = 0
+    local player = stubPlayer(5)
+    player.keyboard = { resetRunState = function() resets = resets + 1 end }
+    Context.setPlayer(player)
+    local State = StateManager.createState(require("states/fallbackMenuState"))
+
+    fireStartGame(State)
+
+    -- fireStartGame may press Start Game once more while probing the
+    -- selection, so the count is one or two; without the reset it is zero.
+    H.isTrue(resets >= 1, "Start Game must reset the keyboard's per-run state")
+    H.equal(switchState, "roundState")
+end
+
 return T
