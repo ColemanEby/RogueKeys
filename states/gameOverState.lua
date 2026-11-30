@@ -10,6 +10,8 @@ local Theme = require("modules/ui/theme")
 local Screen = require("modules/ui/screen")
 local Audio = require("modules/audio/audio")
 
+local runOk, Run = pcall(require, "modules/game/run")
+
 local GameOverState = { name = "GameOverState", logical = true }
 
 -- ---------------------------------------------------------------------------
@@ -124,6 +126,9 @@ local function buildButtons()
             action = function()
                 Context.clearRun()
                 safeCall(Context.player(), "resetProgress")
+                if runOk and Run then
+                    Context.setRun(Run.new())
+                end
                 StateManager.switch("roundState")
             end,
         },
