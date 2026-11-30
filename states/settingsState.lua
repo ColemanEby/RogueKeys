@@ -105,7 +105,13 @@ local function buildRows()
             set = function(v) setVsync(v) end },
         { id = "layout", type = "select", label = "Keyboard Layout", options = LAYOUTS,
             get = function() return getString("gameplay.layout", "qwerty") end,
-            set = function(v) ConfigManager:set("gameplay.layout", v) end },
+            set = function(v)
+                ConfigManager:set("gameplay.layout", v)
+                -- Persisting alone left the live player on its old layout (the
+                -- shop's layout tab applies via changeKeyboard; this row must
+                -- too). pcall so a missing/between-sessions player can't crash.
+                pcall(function() Context.player():changeKeyboard(v) end)
+            end },
         { id = "reset", type = "button", label = "Reset Progress",
             action = function() SettingsState._requestReset() end },
         { id = "back", type = "button", label = "Back",
@@ -116,6 +122,18 @@ end
 local function getRows()
     cachedRows = cachedRows or buildRows()
     return cachedRows
+end
+
+-- Run a row's setter by id and report the value it stores. Lets the UI wiring
+-- (keyboard and mouse handlers) and the tests drive one control in isolation.
+function SettingsState._setRowValue(id, value)
+    for _, row in ipairs(getRows()) do
+        if row.id == id then
+            row.set(value)
+            return row.get()
+        end
+    end
+    return nil
 end
 
 -- ---- navigation --------------------------------------------------------

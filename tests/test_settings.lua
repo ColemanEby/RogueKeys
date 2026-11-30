@@ -11,6 +11,7 @@ local H = require("tests/helpers")
 
 local ConfigManager = require("engine/configManager")
 local Context = require("modules/game/context")
+local PlayerModel = require("modules/player/playerModel")
 local SettingsState = require("states/settingsState")
 local CreditsState = require("states/creditsState")
 
@@ -128,6 +129,101 @@ function T.credits_parser_splits_lines_and_strips_carriage_returns()
     H.equal(lines[1], "one")
     H.equal(lines[2], "two")
     H.equal(lines[3], "three")
+end
+
+-- ---- keyboard layout row ---------------------------------------------------
+-- The layout selector used to only persist gameplay.layout; the live player
+-- kept its old keyboard (the shop's layout tab applies through
+-- player:changeKeyboard and this row must match). The scratch save path keeps
+-- changeKeyboard's internal save() out of the real save/player.lua.
+
+local LAYOUT_SAVE_PATH = "save/test_settings_layout.lua"
+
+local function cleanupLayoutSave()
+    love.filesystem.remove(LAYOUT_SAVE_PATH)
+    love.filesystem.remove(PlayerModel.backupPathFor(LAYOUT_SAVE_PATH))
+end
+
+local function withLayoutScratch(fn)
+    local originalConfig = ConfigManager:get("gameplay.layout", "qwerty")
+    ConfigManager:set("gameplay.layout", "qwerty")
+
+    cleanupLayoutSave()
+    local player = PlayerModel.load(LAYOUT_SAVE_PATH)
+    Context.setPlayer(player)
+    SettingsState.enter()
+
+    local ok, err = pcall(fn, player)
+
+    cleanupLayoutSave()
+    ConfigManager:set("gameplay.layout", originalConfig)
+    Context.reset()
+    if not ok then error(err, 0) end
+end
+
+function T.layout_row_applies_dvorak_to_the_live_player()
+    withLayoutScratch(function(player)
+        H.equal(player.selectedKeyboardLayout, "qwerty", "scratch player should start on qwerty")
+
+        local stored = SettingsState._setRowValue("layout", "dvorak")
+
+        H.equal(player.selectedKeyboardLayout, "dvorak", "layout change not applied to the player")
+        H.equal(player.keyboard.layoutType, "dvorak", "keyboard model still on the old layout")
+        H.equal(stored, "dvorak")
+        H.equal(ConfigManager:get("gameplay.layout", ""), "dvorak", "config not written")
+    end)
+end
+
+function T.layout_row_applies_qwerty_to_the_live_player()
+    withLayoutScratch(function(player)
+        player:changeKeyboard("dvorak")
+
+        SettingsState._setRowValue("layout", "qwerty")
+
+        H.equal(player.selectedKeyboardLayout, "qwerty", "layout change not applied to the player")
+        H.equal(player.keyboard.layoutType, "qwerty", "keyboard model still on the old layout")
+        H.equal(ConfigManager:get("gameplay.layout", ""), "qwerty", "config not written")
+    end)
+end
+
+function T.layout_row_change_persists_to_the_save_file()
+    withLayoutScratch(function(player)
+        SettingsState._setRowValue("layout", "dvorak")
+
+        local reloaded = PlayerModel.load(LAYOUT_SAVE_PATH)
+        H.equal(reloaded.selectedKeyboardLayout, "dvorak", "layout change did not survive a save/load")
+    end)
+end
+
+function T.layout_row_preserves_installed_items_across_the_change()
+    withLayoutScratch(function(player)
+        player.keyboard:installItem({
+            id = "flat_e", name = "Flat E", key = "e", rarity = "common",
+            capVariant = "plain", switchType = "linear",
+            effect = { kind = "flat", value = 0.12 }, cost = 20,
+        })
+
+        SettingsState._setRowValue("layout", "dvorak")
+
+        local installed = player.keyboard:getInstalled()
+        H.equal(#installed, 1, "installed item wiped by the settings layout change")
+        H.equal(installed[1].id, "flat_e", "wrong item survived the settings layout change")
+        H.equal(installed[1].key, "e", "installed item moved off its letter")
+    end)
+end
+
+function T.layout_row_setter_survives_a_nil_player()
+    local originalConfig = ConfigManager:get("gameplay.layout", "qwerty")
+    local realPlayer = Context.player
+    Context.player = function() return nil end
+
+    SettingsState.enter()
+    local stored = H.succeeds(function() return SettingsState._setRowValue("layout", "dvorak") end,
+        "the layout setter must not crash when there is no player")
+    H.equal(stored, "dvorak", "the config must still be written without a player")
+
+    Context.player = realPlayer
+    ConfigManager:set("gameplay.layout", originalConfig)
 end
 
 return T
