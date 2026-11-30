@@ -347,13 +347,17 @@ function PlayerModel:spendMoney(amount)
     return false
 end
 
--- Change the player's keyboard, carrying existing upgrades across the swap.
--- KeyboardModel.new() always starts with empty upgrades, so without this a
--- layout change silently destroyed every key upgrade the player owned.
+-- Change the player's keyboard, carrying existing upgrades and installed
+-- items across the swap. KeyboardModel.new() always starts with empty
+-- upgrades and empty installedItems, so without this a layout change
+-- silently destroyed every key upgrade and every purchased item the player
+-- owned. installedItems are keyed by character value, not physical position,
+-- so a QWERTY->Dvorak swap keeps each item on the same letter.
 function PlayerModel:changeKeyboard(keyboardLayout)
     if not keyboardLayout then return self.keyboard end
 
     local previousUpgrades = self.keyboard and self.keyboard.upgrades
+    local previousInstalledItems = self.keyboard and self.keyboard.installedItems
 
     local success, keyboard = pcall(function()
         return KeyboardModel.new(keyboardLayout)
@@ -363,6 +367,17 @@ function PlayerModel:changeKeyboard(keyboardLayout)
         if type(previousUpgrades) == "table" then
             for key, bonus in pairs(previousUpgrades) do
                 keyboard.upgrades[key] = bonus
+            end
+        end
+
+        if type(previousInstalledItems) == "table" then
+            for _, item in ipairs(previousInstalledItems) do
+                -- One malformed row (hand-edited save) must not cost the
+                -- player every other item on the board.
+                local ok, err = pcall(function() keyboard:installItem(item) end)
+                if not ok then
+                    print("PlayerModel: skipped malformed installed item on layout change: " .. tostring(err))
+                end
             end
         end
 

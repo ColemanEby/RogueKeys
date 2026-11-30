@@ -194,6 +194,131 @@ function T.changeKeyboard_preserves_existing_upgrades()
     end)
 end
 
+-- Contract item shape from modules/items/itemDefs.lua instantiate():
+-- { id, name, key, rarity, capVariant, switchType, effect = { kind, value }, cost }
+local function makeTestItem(id, key, kind, value, rarity)
+    return {
+        id = id,
+        name = "Test " .. id,
+        key = key,
+        rarity = rarity or "common",
+        capVariant = "plain",
+        switchType = "linear",
+        effect = { kind = kind, value = value },
+        cost = 20,
+    }
+end
+
+local function findInstalledById(installed, id)
+    for _, item in ipairs(installed) do
+        if item.id == id then return item end
+    end
+    return nil
+end
+
+function T.changeKeyboard_preserves_installed_items()
+    withScratch("changekb_items", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+        player.keyboard:installItem(makeTestItem("streak_t", "t", "streak", 0.04, "rare"))
+
+        local newKeyboard = player:changeKeyboard("dvorak")
+
+        local installed = newKeyboard:getInstalled()
+        H.equal(#installed, 2, "installed items wiped by layout change")
+
+        local flatA = findInstalledById(installed, "flat_a")
+        H.isTrue(flatA ~= nil, "flat_a lost by layout change")
+        H.equal(flatA.key, "a", "flat_a moved off its key")
+        H.equal(flatA.effect.kind, "flat", "flat_a effect kind changed")
+        H.near(flatA.effect.value, 0.12, 1e-6, "flat_a effect value changed")
+
+        local streakT = findInstalledById(installed, "streak_t")
+        H.isTrue(streakT ~= nil, "streak_t lost by layout change")
+        H.equal(streakT.key, "t", "streak_t moved off its key")
+        H.equal(streakT.effect.kind, "streak", "streak_t effect kind changed")
+        H.near(streakT.effect.value, 0.04, 1e-6, "streak_t effect value changed")
+        H.equal(streakT.rarity, "rare", "streak_t rarity changed")
+    end)
+end
+
+function T.changeKeyboard_installed_items_survive_a_round_trip()
+    withScratch("changekb_roundtrip", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+
+        player:changeKeyboard("dvorak")
+        local newKeyboard = player:changeKeyboard("qwerty")
+
+        H.equal(player.selectedKeyboardLayout, "qwerty")
+        local installed = newKeyboard:getInstalled()
+        H.equal(#installed, 1, "item lost across a dvorak round trip")
+        H.equal(installed[1].id, "flat_a", "wrong item survived the round trip")
+        H.equal(installed[1].key, "a", "item key changed across the round trip")
+        H.near(installed[1].effect.value, 0.12, 1e-6, "item effect value changed across the round trip")
+    end)
+end
+
+function T.changeKeyboard_preserves_empty_installed_items()
+    withScratch("changekb_empty", function(path)
+        local player = PlayerModel.load(path)
+        H.equal(#player.keyboard:getInstalled(), 0, "test setup: fresh keyboard must be empty")
+
+        local newKeyboard = player:changeKeyboard("dvorak")
+
+        H.equal(type(newKeyboard.installedItems), "table", "new keyboard has no installedItems table")
+        H.equal(#newKeyboard:getInstalled(), 0, "empty installedItems did not stay empty")
+    end)
+end
+
+function T.changeKeyboard_preserves_legacy_upgrades_and_installed_items_together()
+    withScratch("changekb_both", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:upgradeKey("e", 0.25)
+        player.keyboard:installItem(makeTestItem("coin_s", "s", "coin", 1))
+
+        local newKeyboard = player:changeKeyboard("dvorak")
+
+        H.near(newKeyboard:getKeyBonus("e"), 0.25, 1e-6, "legacy upgrade wiped by layout change")
+        H.equal(#newKeyboard:getInstalled(), 1, "installed item wiped by layout change")
+        H.equal(newKeyboard:getInstalled()[1].id, "coin_s", "wrong item survived the layout change")
+    end)
+end
+
+function T.changeKeyboard_nil_layout_returns_current_keyboard_unchanged()
+    withScratch("changekb_nil", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+        local before = player.keyboard
+
+        local result = player:changeKeyboard(nil)
+
+        H.equal(result, before, "changeKeyboard(nil) must return the very same keyboard")
+        H.equal(player.selectedKeyboardLayout, "qwerty", "changeKeyboard(nil) changed the layout")
+        H.equal(#player.keyboard:getInstalled(), 1, "changeKeyboard(nil) touched installed items")
+    end)
+end
+
+function T.changeKeyboard_skips_malformed_installed_item_and_keeps_the_rest()
+    withScratch("changekb_malformed", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+        player.keyboard:installItem(makeTestItem("crit_e", "e", "crit", 0.08))
+        -- A hand-edited/corrupted save row: no key, no effect. It never went
+        -- through installItem(), so it can sit in installedItems malformed.
+        player.keyboard.installedItems[#player.keyboard.installedItems + 1] = { id = "ghost" }
+
+        local newKeyboard = H.succeeds(function() return player:changeKeyboard("dvorak") end,
+            "a malformed installed item must not throw out of changeKeyboard")
+
+        local installed = newKeyboard:getInstalled()
+        H.equal(#installed, 2, "malformed row must be skipped, valid items kept")
+        H.isTrue(findInstalledById(installed, "flat_a") ~= nil, "flat_a lost next to a malformed row")
+        H.isTrue(findInstalledById(installed, "crit_e") ~= nil, "crit_e lost next to a malformed row")
+        H.isTrue(findInstalledById(installed, "ghost") == nil, "malformed row survived the layout change")
+    end)
+end
+
 function T.stat_reads_survive_a_save_missing_fields_entirely()
     withScratch("missingfields", function(path)
         -- A save written by a much older build that predates several stat
