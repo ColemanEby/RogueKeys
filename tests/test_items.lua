@@ -591,4 +591,75 @@ function T.keyboardModel_generateUpgradeOffers_still_works()
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- resetRunState: the per-run bookkeeping must not leak into the next run.
+-- ---------------------------------------------------------------------------
+
+function T.keyboardModel_resetRunState_clears_graceUsed_and_echoBank()
+    local kb = KeyboardModel.new("qwerty")
+    kb.roundState.graceUsed = { g1 = { [1] = true } }
+    kb.roundState.echoBank = 7
+
+    kb:resetRunState()
+
+    H.equal(type(kb.roundState.graceUsed), "table")
+    H.equal(H.count(kb.roundState.graceUsed), 0, "graceUsed must be empty after resetRunState")
+    H.equal(kb.roundState.echoBank, 0, "echoBank must be zero after resetRunState")
+end
+
+function T.keyboardModel_resetRunState_leaves_installed_items_and_other_state_untouched()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "flat_e", key = "e", rarity = "epic",
+        capVariant = "artisan", switchType = "linear", effect = { kind = "flat", value = 0.4 }, cost = 60 })
+    local multiplier = kb:getTotalMultiplier()
+    kb.roundState.installedIds = { flat_e = true }
+    kb.roundState.echoBank = 3
+
+    kb:resetRunState()
+
+    H.equal(#kb:getInstalled(), 1, "resetRunState must not unequip the board")
+    H.equal(kb:getInstalled()[1].id, "flat_e")
+    H.near(kb:getTotalMultiplier(), multiplier, 1e-9, "resetRunState must not touch the multiplier")
+    H.deepEqual(kb.roundState.installedIds, { flat_e = true }, "only graceUsed/echoBank are reset")
+end
+
+function T.keyboardModel_resetRunState_creates_a_missing_roundState_without_error()
+    local kb = KeyboardModel.new("qwerty")
+    kb.roundState = nil
+
+    H.succeeds(function() kb:resetRunState() end, "resetRunState must tolerate a nil roundState")
+    H.isTrue(kb.roundState ~= nil)
+    H.equal(H.count(kb.roundState.graceUsed), 0)
+    H.equal(kb.roundState.echoBank, 0)
+end
+
+function T.keyboardModel_resetRunState_lets_grace_forgive_round_one_again_next_run()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "guard", key = "f", rarity = "uncommon",
+        capVariant = "dyesub", switchType = "tactile", effect = { kind = "grace", value = 1 }, cost = 30 })
+
+    H.isTrue(kb:computeKeyError("f", { round = 1 }).forgiven, "first error of the run is forgiven")
+    H.isFalse(kb:computeKeyError("f", { round = 1 }).forgiven, "grace is once per round")
+
+    kb:resetRunState()
+
+    H.isTrue(kb:computeKeyError("f", { round = 1 }).forgiven,
+        "a new run must be able to spend round 1's grace charge again")
+end
+
+function T.keyboardModel_resetRunState_empties_a_leftover_echo_bank_before_the_next_run_pays_it()
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({ id = "echo_s", key = "s", rarity = "common",
+        capVariant = "plain", switchType = "linear", effect = { kind = "echo", value = 0.3 }, cost = 30 })
+
+    kb:computeKeyScore("s", { round = 1 })
+    H.near(kb.roundState.echoBank, 0.3, 1e-9, "the run banked a deposit")
+
+    kb:resetRunState()
+
+    -- Without the reset this press would score 1.3 on the previous run's bank.
+    local points = kb:computeKeyScore("a", { round = 1, isVowel = true })
+    H.near(points, 1.0, 1e-9, "a fresh run starts with an empty echo bank")
+end
+
 return T
