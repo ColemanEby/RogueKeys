@@ -333,7 +333,7 @@ end
 
 -- Spend money (returns true if successful)
 function PlayerModel:spendMoney(amount)
-    if not amount or type(amount) ~= "number" then
+    if not amount or type(amount) ~= "number" or amount <= 0 then
         return false
     end
 

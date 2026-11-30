@@ -218,4 +218,40 @@ function T.stat_reads_survive_a_save_missing_fields_entirely()
     end)
 end
 
+function T.spendMoney_guards_reject_zero_and_negative_amounts()
+    -- spendMoney's guard must match addMoney's shape: nil, non-numbers and
+    -- amounts <= 0 all return false with no side effects. A negative amount
+    -- slipping through would silently ADD money (negative spending), and a
+    -- zero would mark the model dirty for nothing.
+    local player = PlayerModel.new()
+    local balance = player.totalMoney
+    H.isTrue(balance >= 5, "test setup: fresh player must start with at least 5 money")
+
+    for _, amount in ipairs({ 0, -10, -0 }) do
+        player.dirty = false
+        local moneySpentBefore = player.stats.moneySpent or 0
+
+        H.isFalse(player:spendMoney(amount),
+            "spendMoney must reject amount " .. tostring(amount))
+        H.equal(player.totalMoney, balance,
+            "rejected amount " .. tostring(amount) .. " changed the balance")
+        H.equal(player.dirty, false,
+            "rejected amount " .. tostring(amount) .. " marked the model dirty")
+        H.equal(player.stats.moneySpent, moneySpentBefore,
+            "rejected amount " .. tostring(amount) .. " moved moneySpent")
+    end
+
+    player.dirty = false
+    H.isFalse(player:spendMoney(nil), "spendMoney(nil) must return false")
+    H.equal(player.totalMoney, balance, "spendMoney(nil) changed the balance")
+    H.equal(player.dirty, false, "spendMoney(nil) marked the model dirty")
+
+    local moneySpentBefore = player.stats.moneySpent or 0
+    player.dirty = false
+    H.isTrue(player:spendMoney(5), "spendMoney(5) with sufficient balance must succeed")
+    H.equal(player.totalMoney, balance - 5, "spendMoney(5) did not deduct 5")
+    H.equal(player.dirty, true, "a successful spend must mark the model dirty")
+    H.equal(player.stats.moneySpent, moneySpentBefore + 5, "moneySpent did not track the spend")
+end
+
 return T
