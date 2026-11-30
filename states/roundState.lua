@@ -73,16 +73,29 @@ function RoundState.enter()
             -- Hand the score to the run itself: advancing run.round, setting
             -- complete/failed and the run-based achievement hooks all live in
             -- Run:submitScore. A bare-table run (or no run) need not implement it.
+            local submission = nil
             if Context.run and type(Context.run.submitScore) == "function" then
-                Context.run:submitScore(stats.score)
+                submission = Context.run:submitScore(stats.score)
             end
 
+            -- The Run's answer is the gate, because its score curve carries the
+            -- endless tier multiplier and player:getRequiredScore() does not: at
+            -- tier 2 round 1 the player still says 20 while the run demands 25.
+            -- Reading them separately let results show a pass the run had already
+            -- failed. The player curve stays as the fallback for runs that report
+            -- nothing (bare tables from a restored save, or no run at all).
             local requiredScore = player:getRequiredScore()
+            local passed = stats.score >= requiredScore
+            if type(submission) == "table" then
+                requiredScore = submission.requiredScore or requiredScore
+                passed = submission.passed == true
+            end
+
             Context.setPendingResults({
                 stats = stats,
                 moneyEarned = moneyEarned,
                 requiredScore = requiredScore,
-                passed = stats.score >= requiredScore,
+                passed = passed,
                 round = player.currentRound,
             })
 
