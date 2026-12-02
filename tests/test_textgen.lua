@@ -144,4 +144,125 @@ function T.no_double_spaces_or_stray_whitespace()
     end
 end
 
+-- loadParagraphs reads data/paragraphs.txt via love.filesystem. The repo ships
+-- no such file, so each case stages a known one in the isolated save dir and
+-- removes it afterwards. createDirectory guarantees the parent exists in the
+-- save dir even though a source-side data/ dir makes FileManager skip creating
+-- it there (getInfo finds the source copy first).
+local PARAGRAPHS_PATH = "data/paragraphs.txt"
+
+local function withParagraphs(content, body)
+    love.filesystem.createDirectory("data")
+    love.filesystem.remove(PARAGRAPHS_PATH)
+    TextGenerator:reset()
+
+    H.isTrue(love.filesystem.write(PARAGRAPHS_PATH, content),
+        "could not stage " .. PARAGRAPHS_PATH .. " for the test")
+
+    local ok, err = pcall(function()
+        TextGenerator:loadParagraphs()
+        body()
+    end)
+
+    love.filesystem.remove(PARAGRAPHS_PATH)
+    TextGenerator:reset()
+
+    if not ok then error(err, 0) end
+end
+
+function T.load_paragraphs_captures_final_paragraph_without_trailing_blank_line()
+    withParagraphs("para one\n\npara two\n\npara three", function()
+        H.equal(#TextGenerator.paragraphs, 3,
+            "final paragraph with no trailing blank line must not be dropped")
+        H.equal(TextGenerator.paragraphs[3], "para three")
+    end)
+end
+
+function T.load_paragraphs_single_paragraph_without_trailing_blank_line()
+    withParagraphs("solo paragraph", function()
+        H.equal(#TextGenerator.paragraphs, 1)
+        H.equal(TextGenerator.paragraphs[1], "solo paragraph")
+    end)
+end
+
+function T.load_paragraphs_two_paragraphs_last_without_trailing_blank_line()
+    withParagraphs("first para\n\nsecond para", function()
+        H.equal(#TextGenerator.paragraphs, 2)
+        H.equal(TextGenerator.paragraphs[2], "second para")
+    end)
+end
+
+function T.load_paragraphs_with_trailing_blank_line_not_duplicated()
+    withParagraphs("one\n\ntwo\n\n", function()
+        H.equal(#TextGenerator.paragraphs, 2,
+            "trailing blank line must not add a phantom paragraph")
+        H.equal(TextGenerator.paragraphs[2], "two")
+    end)
+end
+
+function T.load_paragraphs_only_blank_lines_yields_none()
+    withParagraphs("\n\n\n\n", function()
+        H.equal(#TextGenerator.paragraphs, 0)
+    end)
+end
+
+-- getLongText must honor opts.seed on the loaded-paragraph selection path, not
+-- just the generateParagraph fallback. Stage several distinct paragraphs and
+-- force loaded so getLongText does not reload (and duplicate) them.
+local MANY_PARAGRAPHS =
+    "alpha paragraph\n\nbravo paragraph\n\ncharlie paragraph\n\ndelta paragraph\n\necho paragraph\n\nfoxtrot paragraph"
+
+function T.getLongText_hard_seed_is_deterministic_across_loaded_paragraphs()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+        local a = TextGenerator:getLongText("hard", 3, { seed = 42 })
+        local b = TextGenerator:getLongText("hard", 3, { seed = 42 })
+        H.equal(a, b, "seed=42 must select the same loaded paragraph twice")
+    end)
+end
+
+function T.getLongText_hard_different_seeds_differ_on_loaded_paragraphs()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+        local a = TextGenerator:getLongText("hard", 3, { seed = 99 })
+        local b = TextGenerator:getLongText("hard", 3, { seed = 100 })
+        H.notEqual(a, b, "seeds 99 and 100 should select different paragraphs")
+    end)
+end
+
+function T.getLongText_hard_nil_seed_still_works_with_loaded_paragraphs()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+        local ok, text = pcall(function()
+            return TextGenerator:getLongText("hard", 3, { seed = nil })
+        end)
+        H.isTrue(ok, "nil-seed getLongText must not error on the loaded path")
+        H.isTrue(type(text) == "string" and #text > 0,
+            "nil-seed getLongText must still return a paragraph string")
+    end)
+end
+
+function T.getLongText_hard_seed_is_deterministic_when_generating()
+    TextGenerator:reset()
+    H.equal(#TextGenerator.paragraphs, 0, "expected no loaded paragraphs")
+    local a = TextGenerator:getLongText("hard", 3, { seed = 42 })
+    local b = TextGenerator:getLongText("hard", 3, { seed = 42 })
+    H.equal(a, b, "empty-paragraph fall-through must be seed-deterministic")
+end
+
+function T.getLongText_loaded_paragraph_seed_does_not_perturb_global_rng()
+    withParagraphs(MANY_PARAGRAPHS, function()
+        TextGenerator.loaded = true
+
+        love.math.setRandomSeed(999)
+        local before = love.math.random(1, 1000000)
+
+        love.math.setRandomSeed(999)
+        TextGenerator:getLongText("hard", 3, { seed = 42 })
+        local after = love.math.random(1, 1000000)
+
+        H.equal(before, after, "seeded loaded-paragraph selection must not touch global RNG")
+    end)
+end
+
 return T

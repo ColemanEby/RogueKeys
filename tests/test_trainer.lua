@@ -5,8 +5,43 @@
 
 local H = require("tests/helpers")
 local TypingTrainer = require("modules/typing/trainer")
+local KeyboardModel = require("modules/keyboard/keyboardModel")
 
 local T = {}
+
+-- A live keyboard carrying one grace item on `key`: the first miss where that
+-- key was expected gets forgiven.
+local function keyboardWithGrace(key)
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({
+        id = "test_grace_" .. key,
+        name = "Test Grace",
+        key = key,
+        rarity = "common",
+        capVariant = "plain",
+        switchType = "tactile",
+        effect = { kind = "grace", value = 1 },
+        cost = 30,
+    })
+    return kb
+end
+
+-- A live keyboard carrying one protect item on `key`: a miss where that key
+-- was expected keeps the live streak alive but still costs a mistake.
+local function keyboardWithProtect(key)
+    local kb = KeyboardModel.new("qwerty")
+    kb:installItem({
+        id = "test_protect_" .. key,
+        name = "Test Protect",
+        key = key,
+        rarity = "common",
+        capVariant = "plain",
+        switchType = "linear",
+        effect = { kind = "protect", value = 1 },
+        cost = 30,
+    })
+    return kb
+end
 
 -- Clock start -------------------------------------------------------------
 
@@ -87,6 +122,178 @@ function T.no_backspace_mutator_disables_backspace()
     H.equal(#trainer.typed, before, "backspace must be a total no-op under no_backspace")
     H.equal(trainer.currentStreak, streakBefore)
     H.equal(trainer.mistakes, mistakesBefore)
+end
+
+-- Backspace vs. grace forgiveness (correctCount bookkeeping) -----------------
+
+function T.forgiven_keystroke_and_its_backspace_both_leave_correct_count_at_zero()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithGrace("a") })
+
+    trainer:handleInput("x") -- wrong where "a" was expected: grace forgives it
+    H.equal(trainer.mistakes, 0, "grace should have forgiven the miss")
+    H.equal(trainer.correctCount, 0, "a forgiven keystroke must not count as correct")
+
+    trainer:backspace()
+    H.equal(trainer.correctCount, 0, "backspacing a forgiven keystroke must not go negative")
+end
+
+function T.backing_out_a_forgiven_and_a_correct_keystroke_lands_on_zero()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithGrace("a") })
+
+    trainer:handleInput("x") -- forgiven
+    H.equal(trainer.correctCount, 0)
+
+    trainer:handleInput("b") -- genuinely correct
+    H.equal(trainer.correctCount, 1)
+
+    trainer:backspace() -- undo the correct keystroke
+    H.equal(trainer.correctCount, 0)
+
+    trainer:backspace() -- undo the forgiven keystroke
+    H.equal(trainer.correctCount, 0, "backspacing the forgiven keystroke must not go negative")
+end
+
+function T.backspace_of_a_correct_keystroke_returns_correct_count_to_zero()
+    local trainer = TypingTrainer.new({ text = "abcd" })
+
+    trainer:handleInput("a")
+    H.equal(trainer.correctCount, 1)
+
+    trainer:backspace()
+    H.equal(trainer.correctCount, 0)
+end
+
+function T.backspace_decrements_correct_count_by_exactly_one()
+    local trainer = TypingTrainer.new({ text = "abcdef" })
+
+    trainer:handleInput("a")
+    trainer:handleInput("b")
+    trainer:handleInput("c")
+    H.equal(trainer.correctCount, 3)
+
+    trainer:backspace()
+    H.equal(trainer.correctCount, 2)
+end
+
+function T.only_the_truly_correct_keystroke_decrements_when_a_forgiven_one_is_ahead_of_it()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithGrace("b") })
+
+    trainer:handleInput("a") -- genuinely correct
+    H.equal(trainer.correctCount, 1)
+
+    trainer:handleInput("x") -- wrong where "b" was expected: forgiven, so no increment
+    H.equal(trainer.mistakes, 0)
+    H.equal(trainer.correctCount, 1)
+
+    trainer:backspace() -- undo the forgiven keystroke
+    H.equal(trainer.correctCount, 1, "backspacing a forgiven keystroke changed a count it never earned")
+
+    trainer:backspace() -- undo the genuinely correct keystroke
+    H.equal(trainer.correctCount, 0)
+end
+
+-- Backspace vs. protected misses (streak bookkeeping) ------------------------
+-- A protected miss is stored with correct = false (it still costs a mistake)
+-- but never reset the live streak, so recalculateStreaks must not break on it.
+-- Nor may it count it as a hit: live, a protected miss leaves the streak
+-- exactly where it was, and the recalculated value has to equal the value
+-- pure live play showed at that point.
+
+function T.backspace_after_a_protected_miss_keeps_the_recalculated_streak()
+    local trainer = TypingTrainer.new({ text = "abcd", keyboardModel = keyboardWithProtect("b") })
+
+    trainer:handleInput("a") -- correct, streak 1
+    trainer:handleInput("q") -- protected miss (expected "b"): streak survives
+    H.equal(trainer.currentStreak, 1, "protect should hold the live streak")
+    H.equal(trainer.mistakes, 1, "a protected miss still costs a mistake")
+
+    trainer:handleInput("c") -- correct, streak 2
+
+    trainer:backspace() -- undo the correct keystroke; the protected miss stays in history
+    H.equal(trainer.currentStreak, 1,
+        "backspace recalculation must give the live value: not broken, not inflated")
+    H.equal(trainer.longestStreak, 1)
+    H.equal(trainer.mistakes, 1, "backspacing a correct keystroke must not touch the mistake count")
+end
+
+function T.backspace_still_breaks_the_recalculated_streak_at_a_regular_miss()
+    local trainer = TypingTrainer.new({ text = "abcd" })
+
+    trainer:handleInput("a") -- correct, streak 1
+    trainer:handleInput("x") -- regular miss (expected "b"), streak resets
+    H.equal(trainer.currentStreak, 0)
+
+    trainer:handleInput("c") -- correct, streak 1
+
+    trainer:backspace() -- undo the correct keystroke; the regular miss remains the tail
+    H.equal(trainer.currentStreak, 0, "a regular miss must still break the recalculated streak")
+    H.equal(trainer.longestStreak, 1)
+end
+
+function T.backspacing_all_the_way_out_of_a_protected_miss_shrinks_the_streak_stepwise()
+    local trainer = TypingTrainer.new({ text = "abcdefgh", keyboardModel = keyboardWithProtect("b") })
+
+    trainer:handleInput("a") -- streak 1
+    trainer:handleInput("q") -- protected miss at "b", streak survives
+    trainer:handleInput("c") -- streak 2
+    trainer:handleInput("d") -- streak 3
+    H.equal(trainer.longestStreak, 3)
+
+    trainer:backspace() -- undo "d"
+    H.equal(trainer.currentStreak, 2, "same as the live streak before \"d\" was typed")
+    H.equal(trainer.longestStreak, 2)
+
+    trainer:backspace() -- undo "c"; history is now "a" + the protected miss
+    H.equal(trainer.currentStreak, 1, "the protected miss neither breaks nor extends the streak")
+    H.equal(trainer.longestStreak, 1)
+
+    trainer:backspace() -- undo the protected miss itself
+    H.equal(trainer.currentStreak, 1)
+    H.equal(trainer.longestStreak, 1)
+    H.equal(trainer.mistakes, 0, "backspacing the protected miss must roll back the mistake it cost")
+
+    trainer:backspace() -- undo "a"
+    H.equal(trainer.currentStreak, 0)
+    H.equal(trainer.longestStreak, 0)
+end
+
+function T.mixed_protected_and_regular_misses_only_reset_the_streak_at_regular_positions()
+    local trainer = TypingTrainer.new({ text = "abcdef", keyboardModel = keyboardWithProtect("b") })
+
+    trainer:handleInput("a") -- correct, streak 1
+    trainer:handleInput("q") -- protected miss at "b", streak survives
+    trainer:handleInput("x") -- regular miss at "c", streak resets
+    H.equal(trainer.currentStreak, 0)
+
+    trainer:handleInput("d") -- correct, streak 1
+    H.equal(trainer.longestStreak, 1)
+
+    trainer:backspace() -- undo "d"; the regular miss is now the last entry
+    H.equal(trainer.currentStreak, 0, "the regular miss must still cap the recalculated streak at zero")
+
+    trainer:backspace() -- undo the regular miss; history is now "a" + the protected miss
+    H.equal(trainer.currentStreak, 1,
+        "removing the regular miss must leave the streak at its live value before that miss")
+    H.equal(trainer.longestStreak, 1)
+end
+
+function T.backspace_recalculation_matches_live_streak_across_a_grace_forgiven_miss()
+    local trainer = TypingTrainer.new({ text = "abcdef", keyboardModel = keyboardWithGrace("b") })
+
+    trainer:handleInput("a") -- correct, streak 1
+    trainer:handleInput("q") -- forgiven miss (expected "b"): streak unchanged
+    local liveAfterForgiven = trainer.currentStreak
+    trainer:handleInput("c") -- correct
+    local liveAfterC = trainer.currentStreak
+    H.equal(liveAfterC, liveAfterForgiven + 1)
+
+    trainer:handleInput("d")
+    trainer:backspace() -- undo "d": must land on the live value seen after "c"
+    H.equal(trainer.currentStreak, liveAfterC,
+        "a forgiven miss must not be counted as a hit by the recalculation")
+
+    trainer:backspace() -- undo "c"
+    H.equal(trainer.currentStreak, liveAfterForgiven)
 end
 
 -- Scoring: fallback vs. computeKeyScore contract ----------------------------

@@ -244,6 +244,7 @@ function PlayerModel:endSession(sessionStats)
         if sessionStats.wpm then matchData.wpm = sessionStats.wpm end
         local oldBestWPM = self.stats.bestWPM or 0
         bumpMax(self.stats, "bestWPM", sessionStats.wpm)
+        bumpMax(self.runStats, "bestWPM", sessionStats.wpm)
         local newBestWPM = self.stats.bestWPM or 0
         if oldBestWPM < 60 and newBestWPM >= 60 then
             Steam.unlockAchievement("WPM_60")
@@ -257,6 +258,7 @@ function PlayerModel:endSession(sessionStats)
 
         if sessionStats.accuracy then matchData.accuracy = sessionStats.accuracy end
         bumpMax(self.stats, "bestAccuracy", sessionStats.accuracy)
+        bumpMax(self.runStats, "bestAccuracy", sessionStats.accuracy)
 
         bumpMax(self.stats, "bestStreak", sessionStats.longestStreak)
         bumpMax(self.runStats, "bestStreak", sessionStats.longestStreak)
@@ -318,14 +320,16 @@ function PlayerModel:markDirty()
     self.dirty = true
 end
 
--- Add money to the player's total
+-- Credit the wallet (totalMoney) only. The lifetime stats.moneyEarned and the
+-- run-scoped runStats.moneyEarned are bumped by endSession() in the same
+-- onComplete flow (see states/roundState.lua); bumping them here too
+-- double-counted every round's earnings.
 function PlayerModel:addMoney(amount)
     if not amount or type(amount) ~= "number" or amount <= 0 then
         return self.totalMoney
     end
 
     self.totalMoney = self.totalMoney + amount
-    self.stats.moneyEarned = (self.stats.moneyEarned or 0) + amount
     self:markDirty()
 
     return self.totalMoney
@@ -333,7 +337,7 @@ end
 
 -- Spend money (returns true if successful)
 function PlayerModel:spendMoney(amount)
-    if not amount or type(amount) ~= "number" then
+    if not amount or type(amount) ~= "number" or amount <= 0 then
         return false
     end
 
@@ -347,13 +351,17 @@ function PlayerModel:spendMoney(amount)
     return false
 end
 
--- Change the player's keyboard, carrying existing upgrades across the swap.
--- KeyboardModel.new() always starts with empty upgrades, so without this a
--- layout change silently destroyed every key upgrade the player owned.
+-- Change the player's keyboard, carrying existing upgrades and installed
+-- items across the swap. KeyboardModel.new() always starts with empty
+-- upgrades and empty installedItems, so without this a layout change
+-- silently destroyed every key upgrade and every purchased item the player
+-- owned. installedItems are keyed by character value, not physical position,
+-- so a QWERTY->Dvorak swap keeps each item on the same letter.
 function PlayerModel:changeKeyboard(keyboardLayout)
     if not keyboardLayout then return self.keyboard end
 
     local previousUpgrades = self.keyboard and self.keyboard.upgrades
+    local previousInstalledItems = self.keyboard and self.keyboard.installedItems
 
     local success, keyboard = pcall(function()
         return KeyboardModel.new(keyboardLayout)
@@ -363,6 +371,17 @@ function PlayerModel:changeKeyboard(keyboardLayout)
         if type(previousUpgrades) == "table" then
             for key, bonus in pairs(previousUpgrades) do
                 keyboard.upgrades[key] = bonus
+            end
+        end
+
+        if type(previousInstalledItems) == "table" then
+            for _, item in ipairs(previousInstalledItems) do
+                -- One malformed row (hand-edited save) must not cost the
+                -- player every other item on the board.
+                local ok, err = pcall(function() keyboard:installItem(item) end)
+                if not ok then
+                    print("PlayerModel: skipped malformed installed item on layout change: " .. tostring(err))
+                end
             end
         end
 

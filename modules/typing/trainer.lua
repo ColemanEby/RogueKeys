@@ -135,7 +135,7 @@ function TypingTrainer.new(options)
     end
 
     -- Typing progress state
-    self.typed = {}            -- { char, correct, points, procs } per keystroke
+    self.typed = {}            -- { char, correct, trulyCorrect, streakViolated, points, procs } per keystroke
     self.startTime = nil       -- set on first keystroke, not construction -- see below
     self.finished = false
     self.correctCount = 0
@@ -218,7 +218,15 @@ function TypingTrainer:handleInput(char)
     local index = #self.typed + 1
     local expectedChar = self.text:sub(index, index)
     local isCorrect = (char == expectedChar)
+    -- Grace forgiveness flips isCorrect without ever earning a correctCount
+    -- increment (that lives inside the correct branch below), so the entry has
+    -- to remember both facts or backspace cannot undo them symmetrically.
+    local trulyCorrect = isCorrect
     local points, procs = 0, {}
+    -- Hoisted out of the miss branch so the typed entry below can record which
+    -- effect (if any) shielded the streak, keeping recalculateStreaks in sync
+    -- with what the live streak actually did.
+    local miss = { forgiven = false, protected = false }
 
     if isCorrect then
         if self.correctCount == 0 then
@@ -257,7 +265,6 @@ function TypingTrainer:handleInput(char)
         -- The grace and protect effects only ever fire on a miss, so they have
         -- no path through computeKeyScore (which is correct-keystroke-only by
         -- contract). Without this call both effect kinds are inert.
-        local miss = { forgiven = false, protected = false }
         if self.keyboardModel and self.keyboardModel.computeKeyError then
             local ok, result = pcall(function()
                 return self.keyboardModel:computeKeyError(expectedChar, {
@@ -288,7 +295,14 @@ function TypingTrainer:handleInput(char)
         end
     end
 
-    table.insert(self.typed, { char = char, correct = isCorrect, points = points, procs = procs })
+    table.insert(self.typed, {
+        char = char,
+        correct = isCorrect,
+        trulyCorrect = trulyCorrect,
+        streakViolated = (not miss.forgiven and not miss.protected and not trulyCorrect),
+        points = points,
+        procs = procs,
+    })
     self.lastChar = char
 
     Audio.playKey(resolveSwitchType(self.keyboardModel, char), isCorrect)
@@ -316,7 +330,12 @@ function TypingTrainer:backspace()
     local removed = table.remove(self.typed)
 
     if removed.correct then
-        self.correctCount = self.correctCount - 1
+        -- A forgiven miss is stored as correct = true but never incremented
+        -- correctCount, so only a truly-correct keystroke may decrement it --
+        -- otherwise backing out a forgiven key drives the count negative.
+        if removed.trulyCorrect then
+            self.correctCount = self.correctCount - 1
+        end
         self.score = self.score - (removed.points or 0)
     else
         self.mistakes = self.mistakes - 1
@@ -333,11 +352,16 @@ end
 function TypingTrainer:recalculateStreaks()
     local current, longest = 0, 0
     for i = 1, #self.typed do
-        if self.typed[i].correct then
+        -- Three-way, mirroring what handleInput does live: a plain miss
+        -- resets the streak, a truly correct keystroke extends it, and a
+        -- protected or grace-forgiven miss leaves it exactly where it was
+        -- (it neither breaks the streak nor counts as a hit).
+        local entry = self.typed[i]
+        if entry.streakViolated then
+            current = 0
+        elseif entry.trulyCorrect then
             current = current + 1
             if current > longest then longest = current end
-        else
-            current = 0
         end
     end
     self.currentStreak = current

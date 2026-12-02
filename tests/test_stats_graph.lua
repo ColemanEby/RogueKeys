@@ -72,7 +72,27 @@ end
 function T.count_upgrades_handles_missing_and_nil()
     H.equal(I.countUpgrades(nil), 0)
     H.equal(I.countUpgrades({}), 0)
-    H.equal(I.countUpgrades({ e = 1, r = 2 }), 2)
+    H.equal(I.countUpgrades({ upgrades = { e = 1, r = 2 } }), 2)
+end
+
+function T.count_upgrades_counts_legacy_upgrades_without_installed_items()
+    H.equal(I.countUpgrades({ upgrades = { a = 0.15, e = 0.10 } }), 2)
+end
+
+function T.count_upgrades_counts_installed_items_without_legacy_upgrades()
+    H.equal(I.countUpgrades({ installedItems = { { id = "cap-a" }, { id = "spring-b" } } }), 2)
+end
+
+function T.count_upgrades_sums_legacy_upgrades_and_installed_items()
+    local keyboard = {
+        upgrades = { a = 0.15 },
+        installedItems = { { id = "cap-a" }, { id = "spring-b" }, { id = "pad-c" } },
+    }
+    H.equal(I.countUpgrades(keyboard), 4)
+end
+
+function T.count_upgrades_is_zero_with_no_upgrades_and_no_installed_items()
+    H.equal(I.countUpgrades({ upgrades = {}, installedItems = {} }), 0)
 end
 
 function T.format_time_handles_missing_and_negative()

@@ -35,10 +35,18 @@ local function getSavingsRate(stats)
     return math.max(0, ((earned - spent) / earned) * 100)
 end
 
-local function countUpgrades(upgrades)
-    if type(upgrades) ~= "table" then return 0 end
+-- Counts everything the player owns that improves the keyboard: the legacy
+-- flat per-key bonus map plus the new item system's installedItems, so a
+-- player who only ever bought items is not shown "Upgrades: 0".
+local function countUpgrades(keyboard)
+    if type(keyboard) ~= "table" then return 0 end
     local count = 0
-    for _ in pairs(upgrades) do count = count + 1 end
+    if type(keyboard.upgrades) == "table" then
+        for _ in pairs(keyboard.upgrades) do count = count + 1 end
+    end
+    if type(keyboard.installedItems) == "table" then
+        for _ in pairs(keyboard.installedItems) do count = count + 1 end
+    end
     return count
 end
 
@@ -336,7 +344,7 @@ local function drawOverallTab(x, y, w, h)
         { label = "Perfect Rounds", value = stats.perfectRounds or 0 },
         { label = "Money", value = player.totalMoney or 0 },
         { label = "Keyboard", value = (player.keyboard and player.keyboard.name) or "QWERTY" },
-        { label = "Upgrades", value = countUpgrades(player.keyboard and player.keyboard.upgrades) },
+        { label = "Upgrades", value = countUpgrades(player.keyboard) },
     }
     drawStatGrid(x, y, w, items)
 end
@@ -373,7 +381,7 @@ local function drawEconomyTab(x, y, w, h)
         { label = "Earned", value = stats.moneyEarned or 0 },
         { label = "Spent", value = stats.moneySpent or 0 },
         { label = "Balance", value = player.totalMoney or 0 },
-        { label = "Upgrades", value = countUpgrades(player.keyboard and player.keyboard.upgrades) },
+        { label = "Upgrades", value = countUpgrades(player.keyboard) },
         { label = "Savings Rate", value = string.format("%.1f%%", getSavingsRate(stats)) },
     }
     local afterGrid = drawStatGrid(x, y, w, items)

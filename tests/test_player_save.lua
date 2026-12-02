@@ -194,6 +194,131 @@ function T.changeKeyboard_preserves_existing_upgrades()
     end)
 end
 
+-- Contract item shape from modules/items/itemDefs.lua instantiate():
+-- { id, name, key, rarity, capVariant, switchType, effect = { kind, value }, cost }
+local function makeTestItem(id, key, kind, value, rarity)
+    return {
+        id = id,
+        name = "Test " .. id,
+        key = key,
+        rarity = rarity or "common",
+        capVariant = "plain",
+        switchType = "linear",
+        effect = { kind = kind, value = value },
+        cost = 20,
+    }
+end
+
+local function findInstalledById(installed, id)
+    for _, item in ipairs(installed) do
+        if item.id == id then return item end
+    end
+    return nil
+end
+
+function T.changeKeyboard_preserves_installed_items()
+    withScratch("changekb_items", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+        player.keyboard:installItem(makeTestItem("streak_t", "t", "streak", 0.04, "rare"))
+
+        local newKeyboard = player:changeKeyboard("dvorak")
+
+        local installed = newKeyboard:getInstalled()
+        H.equal(#installed, 2, "installed items wiped by layout change")
+
+        local flatA = findInstalledById(installed, "flat_a")
+        H.isTrue(flatA ~= nil, "flat_a lost by layout change")
+        H.equal(flatA.key, "a", "flat_a moved off its key")
+        H.equal(flatA.effect.kind, "flat", "flat_a effect kind changed")
+        H.near(flatA.effect.value, 0.12, 1e-6, "flat_a effect value changed")
+
+        local streakT = findInstalledById(installed, "streak_t")
+        H.isTrue(streakT ~= nil, "streak_t lost by layout change")
+        H.equal(streakT.key, "t", "streak_t moved off its key")
+        H.equal(streakT.effect.kind, "streak", "streak_t effect kind changed")
+        H.near(streakT.effect.value, 0.04, 1e-6, "streak_t effect value changed")
+        H.equal(streakT.rarity, "rare", "streak_t rarity changed")
+    end)
+end
+
+function T.changeKeyboard_installed_items_survive_a_round_trip()
+    withScratch("changekb_roundtrip", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+
+        player:changeKeyboard("dvorak")
+        local newKeyboard = player:changeKeyboard("qwerty")
+
+        H.equal(player.selectedKeyboardLayout, "qwerty")
+        local installed = newKeyboard:getInstalled()
+        H.equal(#installed, 1, "item lost across a dvorak round trip")
+        H.equal(installed[1].id, "flat_a", "wrong item survived the round trip")
+        H.equal(installed[1].key, "a", "item key changed across the round trip")
+        H.near(installed[1].effect.value, 0.12, 1e-6, "item effect value changed across the round trip")
+    end)
+end
+
+function T.changeKeyboard_preserves_empty_installed_items()
+    withScratch("changekb_empty", function(path)
+        local player = PlayerModel.load(path)
+        H.equal(#player.keyboard:getInstalled(), 0, "test setup: fresh keyboard must be empty")
+
+        local newKeyboard = player:changeKeyboard("dvorak")
+
+        H.equal(type(newKeyboard.installedItems), "table", "new keyboard has no installedItems table")
+        H.equal(#newKeyboard:getInstalled(), 0, "empty installedItems did not stay empty")
+    end)
+end
+
+function T.changeKeyboard_preserves_legacy_upgrades_and_installed_items_together()
+    withScratch("changekb_both", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:upgradeKey("e", 0.25)
+        player.keyboard:installItem(makeTestItem("coin_s", "s", "coin", 1))
+
+        local newKeyboard = player:changeKeyboard("dvorak")
+
+        H.near(newKeyboard:getKeyBonus("e"), 0.25, 1e-6, "legacy upgrade wiped by layout change")
+        H.equal(#newKeyboard:getInstalled(), 1, "installed item wiped by layout change")
+        H.equal(newKeyboard:getInstalled()[1].id, "coin_s", "wrong item survived the layout change")
+    end)
+end
+
+function T.changeKeyboard_nil_layout_returns_current_keyboard_unchanged()
+    withScratch("changekb_nil", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+        local before = player.keyboard
+
+        local result = player:changeKeyboard(nil)
+
+        H.equal(result, before, "changeKeyboard(nil) must return the very same keyboard")
+        H.equal(player.selectedKeyboardLayout, "qwerty", "changeKeyboard(nil) changed the layout")
+        H.equal(#player.keyboard:getInstalled(), 1, "changeKeyboard(nil) touched installed items")
+    end)
+end
+
+function T.changeKeyboard_skips_malformed_installed_item_and_keeps_the_rest()
+    withScratch("changekb_malformed", function(path)
+        local player = PlayerModel.load(path)
+        player.keyboard:installItem(makeTestItem("flat_a", "a", "flat", 0.12))
+        player.keyboard:installItem(makeTestItem("crit_e", "e", "crit", 0.08))
+        -- A hand-edited/corrupted save row: no key, no effect. It never went
+        -- through installItem(), so it can sit in installedItems malformed.
+        player.keyboard.installedItems[#player.keyboard.installedItems + 1] = { id = "ghost" }
+
+        local newKeyboard = H.succeeds(function() return player:changeKeyboard("dvorak") end,
+            "a malformed installed item must not throw out of changeKeyboard")
+
+        local installed = newKeyboard:getInstalled()
+        H.equal(#installed, 2, "malformed row must be skipped, valid items kept")
+        H.isTrue(findInstalledById(installed, "flat_a") ~= nil, "flat_a lost next to a malformed row")
+        H.isTrue(findInstalledById(installed, "crit_e") ~= nil, "crit_e lost next to a malformed row")
+        H.isTrue(findInstalledById(installed, "ghost") == nil, "malformed row survived the layout change")
+    end)
+end
+
 function T.stat_reads_survive_a_save_missing_fields_entirely()
     withScratch("missingfields", function(path)
         -- A save written by a much older build that predates several stat
@@ -216,6 +341,91 @@ function T.stat_reads_survive_a_save_missing_fields_entirely()
             return (player:getStats().moneyEarned or 0) + (player:getStats().moneySpent or 0)
         end)
     end)
+end
+
+-- One completed round, exactly as states/roundState.lua's onComplete drives
+-- the model: endSession(stats) carries the round's moneyEarned, then
+-- addMoney(moneyEarned) credits the wallet. Regression guard for the bug
+-- where both bumped lifetime stats.moneyEarned and every round counted twice.
+local function simulateRound(player, moneyEarned)
+    player:startSession()
+    player:endSession({ moneyEarned = moneyEarned })
+    player:addMoney(moneyEarned)
+end
+
+function T.moneyEarned_not_double_counted_by_endSession_plus_addMoney()
+    local player = PlayerModel.new()
+    simulateRound(player, 50)
+
+    H.equal(player.stats.moneyEarned, 50,
+        "one round of 50 must bump lifetime stats.moneyEarned by exactly 50")
+end
+
+function T.moneyEarned_not_double_counted_across_two_rounds()
+    local player = PlayerModel.new()
+    simulateRound(player, 50)
+    simulateRound(player, 50)
+
+    H.equal(player.stats.moneyEarned, 100,
+        "two rounds of 50 must total 100 in lifetime stats.moneyEarned")
+end
+
+function T.runStats_moneyEarned_matches_the_sum_of_round_earnings()
+    local player = PlayerModel.new()
+    simulateRound(player, 50)
+    simulateRound(player, 75)
+
+    H.equal(player:getRunStats().moneyEarned, 125,
+        "runStats.moneyEarned must equal the sum of the round earnings")
+    H.equal(player.stats.moneyEarned, 125,
+        "lifetime stats.moneyEarned must track the same 50 + 75 total")
+end
+
+function T.addMoney_after_endSession_still_credits_the_wallet()
+    local player = PlayerModel.new()
+    local startingBalance = player.totalMoney
+
+    simulateRound(player, 50)
+    simulateRound(player, 75)
+
+    H.equal(player.totalMoney, startingBalance + 125,
+        "wallet balance must still receive every round's earnings")
+end
+
+function T.spendMoney_guards_reject_zero_and_negative_amounts()
+    -- spendMoney's guard must match addMoney's shape: nil, non-numbers and
+    -- amounts <= 0 all return false with no side effects. A negative amount
+    -- slipping through would silently ADD money (negative spending), and a
+    -- zero would mark the model dirty for nothing.
+    local player = PlayerModel.new()
+    local balance = player.totalMoney
+    H.isTrue(balance >= 5, "test setup: fresh player must start with at least 5 money")
+
+    for _, amount in ipairs({ 0, -10, -0 }) do
+        player.dirty = false
+        local moneySpentBefore = player.stats.moneySpent or 0
+
+        H.isFalse(player:spendMoney(amount),
+            "spendMoney must reject amount " .. tostring(amount))
+        H.equal(player.totalMoney, balance,
+            "rejected amount " .. tostring(amount) .. " changed the balance")
+        H.equal(player.dirty, false,
+            "rejected amount " .. tostring(amount) .. " marked the model dirty")
+        H.equal(player.stats.moneySpent, moneySpentBefore,
+            "rejected amount " .. tostring(amount) .. " moved moneySpent")
+    end
+
+    player.dirty = false
+    H.isFalse(player:spendMoney(nil), "spendMoney(nil) must return false")
+    H.equal(player.totalMoney, balance, "spendMoney(nil) changed the balance")
+    H.equal(player.dirty, false, "spendMoney(nil) marked the model dirty")
+
+    local moneySpentBefore = player.stats.moneySpent or 0
+    player.dirty = false
+    H.isTrue(player:spendMoney(5), "spendMoney(5) with sufficient balance must succeed")
+    H.equal(player.totalMoney, balance - 5, "spendMoney(5) did not deduct 5")
+    H.equal(player.dirty, true, "a successful spend must mark the model dirty")
+    H.equal(player.stats.moneySpent, moneySpentBefore + 5, "moneySpent did not track the spend")
 end
 
 return T
