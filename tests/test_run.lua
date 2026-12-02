@@ -213,4 +213,71 @@ function T.default_total_rounds_is_eight()
     H.equal(run:getTotalRounds(), 8)
 end
 
+-- Regression: victoryState.continueEndless gated on run.advanceTier, which the
+-- Run module never exposed (it offers nextTier), so the proper tier-advancement
+-- path was never reached. These exercise nextTier directly.
+function T.next_tier_from_a_completed_run_resets_round_and_bumps_seed()
+    local run = Run.new({ rounds = 8, tier = 1, seed = 100 })
+    for round = 1, 8 do
+        run:submitScore(run:getRequiredScore(round))
+    end
+    H.isTrue(run:isComplete())
+    H.equal(run:getRound(), 8)
+
+    local nextRun = run:nextTier()
+
+    H.equal(nextRun:getTier(), 2)
+    H.equal(nextRun:getRound(), 1)
+    H.equal(nextRun.seed, 101, "seed should be original + 1")
+    H.equal(nextRun:getTotalRounds(), run:getTotalRounds())
+end
+
+function T.next_tier_from_a_fresh_run_produces_tier_two_round_one()
+    local run = Run.new({ rounds = 8, tier = 1, seed = 500 })
+    local nextRun = run:nextTier()
+
+    H.equal(nextRun:getTier(), 2)
+    H.equal(nextRun:getRound(), 1)
+    H.equal(nextRun.seed, 501, "seed should be original + 1")
+end
+
+function T.next_tier_returns_a_fresh_run_instance()
+    local run = Run.new({ rounds = 8, tier = 1, seed = 7 })
+    for round = 1, 8 do
+        run:submitScore(run:getRequiredScore(round))
+    end
+    H.isTrue(run:isComplete())
+
+    local nextRun = run:nextTier()
+
+    H.notEqual(nextRun, run, "nextTier must return a new instance, not mutate in place")
+    H.isFalse(nextRun:isComplete())
+    H.isFalse(nextRun:isFailed())
+end
+
+function T.next_tier_from_a_failed_run_clears_failure()
+    local run = Run.new({ rounds = 8, tier = 1, seed = 3 })
+    run.round = 3
+    run.failed = true
+
+    local nextRun = run:nextTier()
+
+    H.equal(nextRun:getTier(), 2)
+    H.equal(nextRun:getRound(), 1)
+    H.isFalse(nextRun:isComplete())
+    H.isFalse(nextRun:isFailed())
+end
+
+function T.repeated_next_tiers_are_deterministic_from_one_seed()
+    local run = Run.new({ rounds = 8, tier = 1, seed = 42 })
+
+    local tierTwo = run:nextTier()
+    local tierThree = tierTwo:nextTier()
+
+    H.equal(tierTwo:getTier(), 2)
+    H.equal(tierTwo.seed, 43, "tier 2 seed should be original + 1")
+    H.equal(tierThree:getTier(), 3)
+    H.equal(tierThree.seed, 44, "tier 3 seed should be original + 2")
+end
+
 return T

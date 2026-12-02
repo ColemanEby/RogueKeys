@@ -33,8 +33,23 @@ function RoundState.enter()
     player:startSession()
 
     local difficulty = player:getCurrentDifficulty()
+
+    -- Feed the active run's mutators for this round in up front: they shape BOTH
+    -- the text generator (timed_burst shortens, decaying_text drops trailing
+    -- punctuation) and the trainer (gameplay mechanics). Run exposes them through
+    -- getMutators(round) (empty on normal rounds, one id on boss rounds), not a
+    -- .mutators field, so read them from the round the player is on rather than a
+    -- stale table reference. Absent run -> nil, which both consumers handle.
+    local runMutators
+    if Context.run and type(Context.run.getMutators) == "function" then
+        runMutators = Context.run:getMutators(player.currentRound)
+    end
+
     local ok, generated = pcall(function()
-        return TextGenerator:getRandomText(difficulty)
+        return TextGenerator:getRandomText(difficulty, {
+            round = player.currentRound,
+            mutators = runMutators,
+        })
     end)
     local text = (ok and generated) or sampleText
 
@@ -43,6 +58,7 @@ function RoundState.enter()
         difficulty = difficulty,
         displayName = "Round " .. player.currentRound,
         keyboardModel = player.keyboard,
+        round = player.currentRound,
         onComplete = function(stats)
             local moneyEarned = RoundState.calculateMoney(stats.score)
             stats.moneyEarned = moneyEarned
@@ -54,12 +70,32 @@ function RoundState.enter()
             player:endSession(stats)
             player:addMoney(moneyEarned)
 
+            -- Hand the score to the run itself: advancing run.round, setting
+            -- complete/failed and the run-based achievement hooks all live in
+            -- Run:submitScore. A bare-table run (or no run) need not implement it.
+            local submission = nil
+            if Context.run and type(Context.run.submitScore) == "function" then
+                submission = Context.run:submitScore(stats.score)
+            end
+
+            -- The Run's answer is the gate, because its score curve carries the
+            -- endless tier multiplier and player:getRequiredScore() does not: at
+            -- tier 2 round 1 the player still says 20 while the run demands 25.
+            -- Reading them separately let results show a pass the run had already
+            -- failed. The player curve stays as the fallback for runs that report
+            -- nothing (bare tables from a restored save, or no run at all).
             local requiredScore = player:getRequiredScore()
+            local passed = stats.score >= requiredScore
+            if type(submission) == "table" then
+                requiredScore = submission.requiredScore or requiredScore
+                passed = submission.passed == true
+            end
+
             Context.setPendingResults({
                 stats = stats,
                 moneyEarned = moneyEarned,
                 requiredScore = requiredScore,
-                passed = stats.score >= requiredScore,
+                passed = passed,
                 round = player.currentRound,
             })
 
@@ -67,13 +103,21 @@ function RoundState.enter()
         end,
     }
 
-    -- Run mutators are unit 12's territory; only wire them in if a run is
-    -- active and actually exposes some, so this is a no-op until then.
-    if Context.run and Context.run.mutators then
-        options.mutators = Context.run.mutators
+    -- Pass the same round mutators the text generator saw on to the trainer so
+    -- gameplay mechanics (no_backspace, timed_burst clock, decaying fade) stay in
+    -- sync with the text it is showing.
+    if runMutators and #runMutators > 0 then
+        options.mutators = runMutators
     end
 
     trainer = TypingTrainer.new(options)
+end
+
+-- Exposed for headless tests: the live trainer built by enter(), or nil after
+-- exit(). Lets tests assert which mutators reached the trainer without a
+-- graphics context.
+function RoundState.getTrainer()
+    return trainer
 end
 
 function RoundState.exit()
