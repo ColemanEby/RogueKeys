@@ -47,6 +47,7 @@ local function freshRunStats()
         bestStreak = 0,
         moneyEarned = 0,
         roundsPlayed = 0,
+        pausedRounds = 0,
     }
 end
 
@@ -67,6 +68,7 @@ local function loadMatchHistory(raw)
                 mistakes = match.mistakes or 0,
                 apm = match.apm or 0,
                 moneyEarned = match.moneyEarned or 0,
+                paused = match.paused == true,
             }
         end
     end
@@ -293,6 +295,10 @@ function PlayerModel:endSession(sessionStats)
         end
 
         self.runStats.roundsPlayed = (self.runStats.roundsPlayed or 0) + 1
+        matchData.paused = sessionStats.paused == true
+        if matchData.paused then
+            self.runStats.pausedRounds = (self.runStats.pausedRounds or 0) + 1
+        end
 
         matchData.timestamp = os.time()
         self:addMatchToHistory(matchData)

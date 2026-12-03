@@ -86,6 +86,9 @@ end
 -- Called by StateManager when an overlay pushed on top of us (pauseState)
 -- pops back. The trainer holds its own state, so there is nothing to rebuild.
 function RoundState.resume()
+    if trainer then
+        trainer:resumeClock()
+    end
 end
 
 function RoundState.update(dt)
@@ -122,10 +125,12 @@ function RoundState.keypressed(key)
         if StateManager.push then
             local exists = not StateManager.loadState or StateManager.loadState("pauseState")
             if exists then
+                trainer:pauseClock()
                 pushed = pcall(StateManager.push, "pauseState")
             end
         end
         if not pushed then
+            trainer:resumeClock()
             StateManager.switch("menuState")
         end
     end
