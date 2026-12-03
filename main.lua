@@ -272,9 +272,7 @@ function love.keypressed(key, scancode, isrepeat)
     end
 
     if key == "f11" then
-        local full = love.window.getFullscreen()
-        love.window.setFullscreen(not full, "desktop")
-        Screen.resize(love.graphics.getDimensions())
+        ConfigManager:set("video.fullscreen", Screen.toggleFullscreen())
         return
     end
 
