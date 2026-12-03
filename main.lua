@@ -130,6 +130,8 @@ function love.load()
     ok, err = pcall(function() ConfigManager:init() end)
     if not ok then print("ERROR initializing ConfigManager: " .. tostring(err)) end
 
+    Screen.applyVideoConfig(ConfigManager:get("video.fullscreen", false), ConfigManager:get("video.vsync", true))
+
     ok, err = pcall(function() ResourceManager:init() end)
     if not ok then print("ERROR initializing ResourceManager: " .. tostring(err)) end
 
