@@ -30,10 +30,14 @@ function PlayerModel.backupPathFor(path)
 end
 
 -- Bump t[key] to value if value is present and larger than the current max.
+-- Returns true when the max was raised, false otherwise, so callers can tell
+-- a record beat apart from a mere session.
 local function bumpMax(t, key, value)
     if value and value > (t[key] or 0) then
         t[key] = value
+        return true
     end
+    return false
 end
 
 -- Per-run counters, distinct from the lifetime `stats` table. Reset whenever
@@ -245,7 +249,9 @@ function PlayerModel:endSession(sessionStats)
 
         if sessionStats.wpm then matchData.wpm = sessionStats.wpm end
         local oldBestWPM = self.stats.bestWPM or 0
-        bumpMax(self.stats, "bestWPM", sessionStats.wpm)
+        if bumpMax(self.stats, "bestWPM", sessionStats.wpm) then
+            self.runStats.newBestWPM = true
+        end
         bumpMax(self.runStats, "bestWPM", sessionStats.wpm)
         local newBestWPM = self.stats.bestWPM or 0
         if oldBestWPM < 60 and newBestWPM >= 60 then
@@ -259,10 +265,14 @@ function PlayerModel:endSession(sessionStats)
         end
 
         if sessionStats.accuracy then matchData.accuracy = sessionStats.accuracy end
-        bumpMax(self.stats, "bestAccuracy", sessionStats.accuracy)
+        if bumpMax(self.stats, "bestAccuracy", sessionStats.accuracy) then
+            self.runStats.newBestAccuracy = true
+        end
         bumpMax(self.runStats, "bestAccuracy", sessionStats.accuracy)
 
-        bumpMax(self.stats, "bestStreak", sessionStats.longestStreak)
+        if bumpMax(self.stats, "bestStreak", sessionStats.longestStreak) then
+            self.runStats.newBestStreak = true
+        end
         bumpMax(self.runStats, "bestStreak", sessionStats.longestStreak)
 
         if sessionStats.score and type(sessionStats.score) == "number" then
@@ -444,6 +454,7 @@ function PlayerModel:advanceRound(score)
         -- Update max round reached
         if self.currentRound > self.maxRoundReached then
             self.maxRoundReached = self.currentRound
+            self.runStats.newMaxRound = true
         end
 
         -- Save after advancing round
