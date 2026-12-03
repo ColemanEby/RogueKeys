@@ -290,7 +290,7 @@ local function purchaseOffer(index)
     end
     Steam.store()
 
-    offers = removeOfferById(offers, item.id)
+    table.remove(offers, index)
     player:save()
 
     selectedIndex = math.max(1, math.min(selectedIndex, #offers))
