@@ -14,6 +14,8 @@ local Audio = require("modules/audio/audio")
 local TextGenerator = require("modules/typing/textGenerator")
 local FileManager = require("modules/util/fileManager")
 
+local Context = require("modules/game/context")
+
 -- Single source of truth for debug mode. Toggle in-game with F5.
 _G.DEBUG_MODE = false
 
@@ -334,6 +336,12 @@ function love.resize(w, h)
 end
 
 function love.quit()
+    -- A finished round only lives in memory until the next explicit save; if
+    -- the window closes on the results screen this is the last chance to
+    -- flush it. Runs in headless mode too so tests can exercise it.
+    local savedOk, savedErr = pcall(Context.savePlayerIfDirty)
+    if not savedOk then print("ERROR saving player: " .. tostring(savedErr)) end
+
     if not _G.HEADLESS then
         local ok, err = pcall(function() ConfigManager:saveAllConfigs() end)
         if not ok then print("ERROR saving configs: " .. tostring(err)) end
