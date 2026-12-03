@@ -78,7 +78,7 @@ local function abandonRun()
         pcall(under.exit)
     end
 
-    local ok = pcall(StateManager.switch, "gameOverState")
+    local ok = pcall(StateManager.switch, "gameOverState", { reason = "abandoned" })
     if not ok then
         StateManager.switch("menuState")
     end
