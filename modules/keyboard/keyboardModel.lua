@@ -379,6 +379,16 @@ function KeyboardModel:getKeyItem(key)
     return items[1]
 end
 
+-- The switch type the audio facade needs to pick a key thock (key_linear /
+-- key_tactile / key_clicky). Reads the same single item getKeyItem hands the
+-- renderer, so a key always sounds like the keycap it is drawn as. nil when
+-- the key carries no item, which lets the caller keep its own default.
+function KeyboardModel:getKeySwitchType(key)
+    local item = self:getKeyItem(key)
+    if not item then return nil end
+    return item.switchType
+end
+
 function KeyboardModel:getInstalledIdSet()
     local set = {}
     for _, item in ipairs(self:getInstalled()) do
