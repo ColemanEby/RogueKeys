@@ -331,7 +331,7 @@ function GameOverState.keypressed(key)
     elseif key == "return" or key == "kpenter" or key == "space" then
         local b = buttons[current.selected]
         if b and b.action then
-            Audio.playSfx("confirm")
+            Audio.playSfx("ui_confirm")
             b.action()
         end
     elseif key == "escape" then
@@ -364,7 +364,7 @@ function GameOverState.mousepressed(x, y, button)
     if button ~= 1 then return end
     local b = buttonAt(x, y)
     if b and b.action then
-        Audio.playSfx("confirm")
+        Audio.playSfx("ui_confirm")
         b.action()
     end
 end
