@@ -259,7 +259,8 @@ local function purchaseOffer(index)
 
     local player = Context.player()
     if player.totalMoney < (item.cost or 0) then return end
-    local isFirstPurchase = (player.stats.moneySpent or 0) == 0
+    local kb = player.keyboard
+    local isFirstPurchase = #(kb.installedItems or {}) == 0 and next(kb.upgrades or {}) == nil
     if not player:spendMoney(item.cost) then return end
 
     if isFirstPurchase then
