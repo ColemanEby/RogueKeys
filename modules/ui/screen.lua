@@ -104,6 +104,16 @@ function Screen.applyVideoConfig(fullscreen, vsync)
     end
 end
 
+-- Toggle windowed/fullscreen (the F11 key). The window is the source of truth,
+-- so this flips whatever it currently is. Returns the NEW state so callers can
+-- keep the saved video.fullscreen setting in step with the window.
+function Screen.toggleFullscreen()
+    local full = not love.window.getFullscreen()
+    love.window.setFullscreen(full, "desktop")
+    Screen.resize(love.graphics.getDimensions())
+    return full
+end
+
 function Screen.getWidth() return Screen.WIDTH end
 function Screen.getHeight() return Screen.HEIGHT end
 function Screen.getDimensions() return Screen.WIDTH, Screen.HEIGHT end
