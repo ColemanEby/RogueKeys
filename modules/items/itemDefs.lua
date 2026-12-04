@@ -152,7 +152,7 @@ local function pickKey(template, keyPool)
     for _, k in ipairs(keyPool) do
         if tag == "any"
             or (tag == "vowel" and VOWELS[k])
-            or (tag == "consonant" and not VOWELS[k] and k ~= " ")
+            or (tag == "consonant" and k:match("^%a$") and not VOWELS[k])
         then
             candidates[#candidates + 1] = k
         end
