@@ -425,6 +425,11 @@ function TypingTrainer:wasPaused()
     return self.pausedDuringRound == true
 end
 
+function TypingTrainer:getTimeRemaining()
+    if not self.timeLimit or self.timeLimit <= 0 then return nil end
+    return math.max(0, self.timeLimit - self:getTimeTaken())
+end
+
 function TypingTrainer:getAccuracy()
     local total = #self.typed
     if total == 0 then return 0 end
@@ -747,7 +752,7 @@ function TypingTrainer:draw(x, y, width, height)
     rowY = rowY + smallFont:getHeight() + Theme.spacing.sm
 
     if self.mutators.timed_burst and self.timeLimit > 0 then
-        local remaining = math.max(0, self.timeLimit - self:getTimeTaken())
+        local remaining = self:getTimeRemaining()
         Theme.setColor(remaining <= 5 and "wrong" or "warning")
         love.graphics.printf(string.format("%.1fs", remaining), x, rowY, width, "center")
     end
