@@ -551,18 +551,32 @@ function KeyboardModel.deserialize(data)
         return KeyboardModel.new("qwerty")
     end
 
-    local layoutType = data.layoutType or "qwerty"
+    -- Only trust a layout name config actually knows (qwerty, dvorak). A
+    -- missing, non-string, or unknown board (an old "colemak" save) falls back
+    -- to QWERTY so the built board and its layoutType never disagree.
+    local layouts = ConfigManager:getKeyboardLayouts() or {}
+    local layoutType = data.layoutType
+    if type(layoutType) ~= "string" or layouts[layoutType] == nil then
+        layoutType = "qwerty"
+    end
     local keyboard = KeyboardModel.new(layoutType)
 
     if data.name then keyboard.name = data.name end
     if data.description then keyboard.description = data.description end
-    if data.multiplier then keyboard.multiplier = data.multiplier end
 
     -- Copied, not aliased: deserialize(kb:serialize()) is how a board gets
-    -- cloned, and sharing this table makes the clone mutate its source.
+    -- cloned, and sharing this table makes the clone mutate its source. A
+    -- bonus must be a finite number keyed by a string, otherwise it poisons
+    -- computeKeyScore's arithmetic (a string bonus throws on that key).
     if type(data.upgrades) == "table" then
         for key, bonus in pairs(data.upgrades) do
-            keyboard.upgrades[key] = bonus
+            local finite = type(bonus) == "number"
+                and bonus == bonus
+                and bonus ~= math.huge
+                and bonus ~= -math.huge
+            if type(key) == "string" and finite then
+                keyboard.upgrades[key] = bonus
+            end
         end
     end
 
@@ -570,12 +584,31 @@ function KeyboardModel.deserialize(data)
         for _, item in ipairs(data.installedItems) do
             -- One malformed row (hand-edited save, future format change)
             -- should not cost the player every other item on the board.
-            local ok, err = pcall(function() keyboard:installItem(item) end)
-            if not ok then
-                print("KeyboardModel: skipped malformed installed item: " .. tostring(err))
+            -- installItem's assert only catches a missing key/effect.kind, so
+            -- validate the whole contract shape here first: getInstalledIdSet()
+            -- indexes by item.id, so a non-table row or one without a string
+            -- id would crash every later key lookup.
+            local wellFormed = type(item) == "table"
+                and type(item.id) == "string"
+                and type(item.key) == "string"
+                and type(item.effect) == "table"
+                and type(item.effect.kind) == "string"
+                and (item.effect.value == nil or type(item.effect.value) == "number")
+            if wellFormed then
+                local ok, err = pcall(function() keyboard:installItem(item) end)
+                if not ok then
+                    print("KeyboardModel: skipped malformed installed item: " .. tostring(err))
+                end
+            else
+                print("KeyboardModel: skipped malformed installed item: " .. tostring(item))
             end
         end
     end
+
+    -- Rebuild the multiplier from the items that actually installed rather than
+    -- trusting the save's copy: a stale or hand-edited value must not silently
+    -- re-score the whole board.
+    keyboard:updateMultiplier()
 
     return keyboard
 end
