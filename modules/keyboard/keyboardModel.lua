@@ -494,9 +494,18 @@ function KeyboardModel:getKeyPool()
     return pool
 end
 
+-- Extra draws allowed per card when the rolled id is already in this draft.
+-- Bounded so a hostile RNG (or a tiny pool) can't spin forever; once spent the
+-- repeat is accepted and the board still shows `count` cards.
+local MAX_OFFER_REDRAWS = 10
+
 -- Roll `count` concrete shop offers for the given round. opts.luck is passed
 -- through to Rarity.roll; opts.keyPool overrides the default (this
 -- keyboard's own keys).
+--
+-- A draft never shows the same item twice: ids carry no rarity, so a repeat
+-- can still differ in price, and installing it later replaces the first copy
+-- of that kind on that key (see installItem) -- buying both wastes money.
 function KeyboardModel:generateOffers(count, round, opts)
     count = count or 5
     round = round or 1
@@ -504,11 +513,25 @@ function KeyboardModel:generateOffers(count, round, opts)
 
     local keyPool = opts.keyPool or self:getKeyPool()
     local offers = {}
+    local drawnIds = {}
+
     for _ = 1, count do
         local rarity = Rarity.roll(round, opts.luck)
         local offer = ItemDefs.generateOffer(round, rarity, keyPool)
-        if offer then table.insert(offers, offer) end
+
+        local redrows = 0
+        while offer and drawnIds[offer.id] and redrows < MAX_OFFER_REDRAWS do
+            redrows = redrows + 1
+            rarity = Rarity.roll(round, opts.luck)
+            offer = ItemDefs.generateOffer(round, rarity, keyPool)
+        end
+
+        if offer then
+            drawnIds[offer.id] = true
+            table.insert(offers, offer)
+        end
     end
+
     return offers
 end
 
