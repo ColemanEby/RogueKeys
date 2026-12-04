@@ -593,6 +593,30 @@ function PlayerModel:saveIfDirty(path)
     return self:save(path)
 end
 
+-- Shallow copy of a library table. A copy rather than the original, so a chunk
+-- run against it can never write through to the real shared table.
+local function shallowCopyLibrary(lib)
+    local copy = {}
+    for k, v in pairs(lib) do copy[k] = v end
+    return copy
+end
+
+-- The whitelist environment the legacy chunk runs in. A plain load() would
+-- hand a save file the whole game (os, io, love, require, every module table),
+-- which lets a damaged or hand-edited save reach the operating system and set
+-- stray globals in the running game. Anything outside this list raises inside
+-- the pcall below, which is already handled as "unreadable, start a fresh
+-- player". Same shape of sandbox Serialize.decode uses, except the libraries
+-- are copied because the legacy format is allowed to touch them.
+local function legacySaveEnvironment()
+    return {
+        tonumber = tonumber,
+        tostring = tostring,
+        math = shallowCopyLibrary(math),
+        string = shallowCopyLibrary(string),
+    }
+end
+
 -- Turn the raw contents of a save file into save data. Returns (data,
 -- migrated): the decoded table (or nil when nothing usable was found) and
 -- whether it came from the legacy hand-rolled format. Never raises, so a
@@ -606,10 +630,18 @@ local function decodeSaveContent(content)
         return data, false
     end
 
-    -- Fall back to the legacy hand-rolled format (a plain, unsandboxed
-    -- Lua chunk) so an old save is never lost. Re-saved by the caller so
-    -- this only ever has to happen once per file.
-    local func, loadErr = load(content)
+    -- Fall back to the legacy hand-rolled format so an old save is never lost.
+    -- The chunk is plain Lua written without a sandbox, so it runs against a
+    -- whitelist environment instead of the live global table. Re-saved by the
+    -- caller so this only ever has to happen once per file.
+    local env = legacySaveEnvironment()
+    local func, loadErr
+    if setfenv then
+        func, loadErr = load(content)
+        if func then setfenv(func, env) end
+    else
+        func, loadErr = load(content, "=save", "t", env)
+    end
     if func then
         local ok, legacyData = pcall(func)
         if ok and type(legacyData) == "table" then
