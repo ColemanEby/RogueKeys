@@ -702,6 +702,34 @@ function PlayerModel.load(path)
         end
     end
 
+    -- A hand-edited or damaged save can put the player on impossible values:
+    -- round 0 (a score gate of 0), half rounds, infinity/NaN, a maxRoundReached
+    -- below the round actually being played, or negative money/stats.
+    -- getRequiredScore() is math.floor(20 * currentRound ^ 1.2), so only whole
+    -- rounds from 1 up make sense. Clamp everything back into a playable range
+    -- now that every field above has been copied onto `player`.
+    local function isFinite(v)
+        return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+    end
+
+    local function cleanRound(v)
+        if not isFinite(v) or v < 1 then return 1 end
+        return math.floor(v)
+    end
+
+    player.currentRound = cleanRound(player.currentRound)
+    player.maxRoundReached = math.max(cleanRound(player.maxRoundReached), player.currentRound)
+
+    if not isFinite(player.totalMoney) or player.totalMoney < 0 then
+        player.totalMoney = 0
+    end
+
+    for _, statName in ipairs(PlayerModel.STAT_FIELDS) do
+        if not isFinite(player.stats[statName]) or player.stats[statName] < 0 then
+            player.stats[statName] = 0
+        end
+    end
+
     player.matchHistory = loadMatchHistory(data.matchHistory)
 
     if migrated then
