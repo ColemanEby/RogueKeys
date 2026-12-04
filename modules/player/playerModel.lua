@@ -554,6 +554,16 @@ function PlayerModel:save(path)
     -- Ensure save directory exists
     FileManager.ensureDirectoryExists("save")
 
+    -- Roll the last good save into the backup before overwriting the primary,
+    -- so a primary cut short by a crash still has a decodable copy behind it.
+    -- Only content that still decodes is ever copied, which keeps a damaged
+    -- primary from clobbering a good backup, and the first save of a new name
+    -- creates no backup at all.
+    local previous = FileManager.loadFromFile(path)
+    if previous and type(Serialize.decode(previous)) == "table" then
+        FileManager.saveToFile(PlayerModel.backupPathFor(path), previous)
+    end
+
     -- Try to save using FileManager
     local success = FileManager.saveToFile(path, serialized)
 
@@ -583,50 +593,52 @@ function PlayerModel:saveIfDirty(path)
     return self:save(path)
 end
 
+-- Turn the raw contents of a save file into save data. Returns (data,
+-- migrated): the decoded table (or nil when nothing usable was found) and
+-- whether it came from the legacy hand-rolled format. Never raises, so a
+-- corrupt or truncated save cannot throw out of PlayerModel.load.
+local function decodeSaveContent(content)
+    if not content then return nil, false end
+
+    -- Current format: a sandboxed, serpent-produced chunk.
+    local data = Serialize.decode(content)
+    if type(data) == "table" then
+        return data, false
+    end
+
+    -- Fall back to the legacy hand-rolled format (a plain, unsandboxed
+    -- Lua chunk) so an old save is never lost. Re-saved by the caller so
+    -- this only ever has to happen once per file.
+    local func, loadErr = load(content)
+    if func then
+        local ok, legacyData = pcall(func)
+        if ok and type(legacyData) == "table" then
+            return legacyData, true
+        end
+        print("PlayerModel: Error executing legacy save file: " .. tostring(legacyData))
+    else
+        print("PlayerModel: Error parsing save file: " .. tostring(loadErr))
+    end
+
+    return nil, false
+end
+
 -- Enhanced load method with improved error handling
 function PlayerModel.load(path)
     path = path or SAVE_PATH
 
-    -- First try to load the primary save file
-    local content = FileManager.loadFromFile(path)
-
-    -- If primary save failed, try the backup
-    if not content then
-        content = FileManager.loadFromFile(PlayerModel.backupPathFor(path))
+    -- First try the primary save file; fall back to the backup whenever the
+    -- primary is missing or unreadable (a crash can leave it truncated into
+    -- something that no longer decodes).
+    local data, migrated = decodeSaveContent(FileManager.loadFromFile(path))
+    if type(data) ~= "table" then
+        data, migrated = decodeSaveContent(FileManager.loadFromFile(PlayerModel.backupPathFor(path)))
     end
 
-    -- If no save data found, create a new player. Still bind savePath so any
-    -- future save() from this instance lands at the path it was asked for.
-    if not content then
-        local player = PlayerModel.new()
-        player.savePath = path
-        return player
-    end
-
-    -- Current format: a sandboxed, serpent-produced chunk.
-    local data = Serialize.decode(content)
-    local migrated = false
-
-    if not data then
-        -- Fall back to the legacy hand-rolled format (a plain, unsandboxed
-        -- Lua chunk) so an old save is never lost. Re-saved below so this
-        -- only ever has to happen once per file.
-        local func, loadErr = load(content)
-        if func then
-            local ok, legacyData = pcall(func)
-            if ok and type(legacyData) == "table" then
-                data = legacyData
-                migrated = true
-            else
-                print("PlayerModel: Error executing legacy save file: " .. tostring(legacyData))
-            end
-        else
-            print("PlayerModel: Error parsing save file: " .. tostring(loadErr))
-        end
-    end
-
-    -- Corrupt or truncated save: fall back to a fresh player rather than
-    -- throwing out of PlayerModel.load.
+    -- Corrupt, truncated or simply absent save: fall back to a fresh player
+    -- rather than throwing out of PlayerModel.load. Still bind savePath so
+    -- any future save() from this instance lands at the path it was asked
+    -- for.
     if type(data) ~= "table" then
         print("PlayerModel: Save file is unreadable, starting a fresh player")
         local player = PlayerModel.new()
