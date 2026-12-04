@@ -85,7 +85,7 @@ function T.perfectRound_stats_without_the_field_behave_as_before()
     Steam.shutdown()
 
     local trainer = TypingTrainer.new({ text = "ab", timeLimit = 0 })
-    H.isFalse(trainer:getStats().textCompleted, "typing nothing cannot complete the text")
+    H.equal(trainer:getStats().textCompleted, false, "typing nothing cannot complete the text")
 
     local p = newPlayer()
     p:startSession()

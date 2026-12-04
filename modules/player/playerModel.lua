@@ -629,9 +629,7 @@ end
 -- hand a save file the whole game (os, io, love, require, every module table),
 -- which lets a damaged or hand-edited save reach the operating system and set
 -- stray globals in the running game. Anything outside this list raises inside
--- the pcall below, which is already handled as "unreadable, start a fresh
--- player". Same shape of sandbox Serialize.decode uses, except the libraries
--- are copied because the legacy format is allowed to touch them.
+-- the decoder's pcall. Copy the libraries because legacy saves may modify them.
 local function legacySaveEnvironment()
     return {
         tonumber = tonumber,
@@ -641,12 +639,9 @@ local function legacySaveEnvironment()
     }
 end
 
--- Turn the raw contents of a save file into save data. Returns (data,
--- migrated): the decoded table (or nil when nothing usable was found) and
--- whether it came from the legacy hand-rolled format. Never raises, so a
--- corrupt or truncated save cannot throw out of PlayerModel.load.
-local function decodeSaveContent(content)
-    if not content then return nil, false end
+-- Return the data and migration flag, or a reason if the save is unreadable.
+local function decodeSaveContent(content, readErr)
+    if not content then return nil, false, readErr end
 
     -- Current format: a sandboxed, serpent-produced chunk.
     local data = Serialize.decode(content)
@@ -658,37 +653,26 @@ local function decodeSaveContent(content)
     -- The chunk is plain Lua written without a sandbox, so it runs against a
     -- whitelist environment instead of the live global table. Re-saved by the
     -- caller so this only ever has to happen once per file.
-    local env = legacySaveEnvironment()
-    local func, loadErr
-    if setfenv then
-        func, loadErr = load(content)
-        if func then setfenv(func, env) end
-    else
-        func, loadErr = load(content, "=save", "t", env)
-    end
-    if func then
-        local ok, legacyData = pcall(func)
-        if ok and type(legacyData) == "table" then
-            return legacyData, true
-        end
-        print("PlayerModel: Error executing legacy save file: " .. tostring(legacyData))
-    else
-        print("PlayerModel: Error parsing save file: " .. tostring(loadErr))
-    end
-
-    return nil, false
+    local legacyData, err = Serialize.decodeInEnvironment(content, legacySaveEnvironment())
+    return legacyData, legacyData ~= nil, err
 end
 
--- Enhanced load method with improved error handling
+-- When the primary cannot be loaded, return its diagnostic alongside the
+-- player recovered from backup (or the fresh player if both reads failed).
 function PlayerModel.load(path)
     path = path or SAVE_PATH
 
     -- First try the primary save file; fall back to the backup whenever the
     -- primary is missing or unreadable (a crash can leave it truncated into
     -- something that no longer decodes).
-    local data, migrated = decodeSaveContent(FileManager.loadFromFile(path))
+    local data, migrated, loadErr = decodeSaveContent(FileManager.loadFromFile(path))
     if type(data) ~= "table" then
-        data, migrated = decodeSaveContent(FileManager.loadFromFile(PlayerModel.backupPathFor(path)))
+        loadErr = path .. ": " .. loadErr
+        local backupPath = PlayerModel.backupPathFor(path)
+        local backupErr
+        data, migrated, backupErr = decodeSaveContent(FileManager.loadFromFile(backupPath))
+        if backupErr then loadErr = loadErr .. "; " .. backupPath .. ": " .. backupErr end
+        print("PlayerModel: " .. loadErr)
     end
 
     -- Corrupt, truncated or simply absent save: fall back to a fresh player
@@ -699,7 +683,7 @@ function PlayerModel.load(path)
         print("PlayerModel: Save file is unreadable, starting a fresh player")
         local player = PlayerModel.new()
         player.savePath = path
-        return player
+        return player, loadErr
     end
 
     -- Create a new player model
@@ -794,7 +778,7 @@ function PlayerModel.load(path)
         player:save()
     end
 
-    return player
+    return player, loadErr
 end
 
 return PlayerModel

@@ -31,7 +31,7 @@ end
 
 function T.difficultyCurve_defaults_the_numbers_depend_on()
     H.equal(ConfigManager:get("progression.baseRequiredScore"), 20, "baseRequiredScore default")
-    H.near(ConfigManager:get("progression.roundDifficultyScale"), 1.2, 1e-6, "roundDifficultyScale default")
+    H.equal(ConfigManager:get("progression.roundDifficultyScale"), 1.2, "roundDifficultyScale default")
     H.equal(ConfigManager:getDifficulty("easy").timeLimit, 60, "easy timeLimit")
     H.equal(ConfigManager:getDifficulty("medium").timeLimit, 45, "medium timeLimit")
     H.equal(ConfigManager:getDifficulty("hard").timeLimit, 30, "hard timeLimit")
@@ -57,10 +57,10 @@ function T.difficultyCurve_round_advances_exactly_at_the_gate()
     local p = newPlayer()
     p.currentRound = 3
 
-    H.isFalse(p:advanceRound(73), "73 is below the round-3 gate of 74")
+    H.equal(p:advanceRound(73), false, "73 is below the round-3 gate of 74")
     H.equal(p.currentRound, 3, "advanceRound(73) must not advance the round")
 
-    H.isTrue(p:advanceRound(74), "74 meets the round-3 gate")
+    H.equal(p:advanceRound(74), true, "74 meets the round-3 gate")
     H.equal(p.currentRound, 4, "advanceRound(74) must advance to round 4")
     H.equal(p.maxRoundReached, 4, "maxRoundReached must rise to 4")
 end
@@ -68,8 +68,8 @@ end
 function T.difficultyCurve_bad_scores_never_advance()
     local p = newPlayer()
 
-    H.isFalse(p:advanceRound(nil), "advanceRound(nil) must return false")
-    H.isFalse(p:advanceRound("74"), 'advanceRound("74") must return false')
+    H.equal(p:advanceRound(nil), false, "advanceRound(nil) must return false")
+    H.equal(p:advanceRound("74"), false, 'advanceRound("74") must return false')
     H.equal(p.currentRound, 1, "a bad score must leave a fresh player on round 1")
 end
 

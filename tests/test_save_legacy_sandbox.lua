@@ -10,6 +10,7 @@
 
 local H = require("tests/helpers")
 local PlayerModel = require("modules/player/playerModel")
+local Serialize = require("modules/util/serialize")
 
 local T = {}
 
@@ -24,16 +25,18 @@ local FRESH_ROUND = 1
 -- scratch save, and reports the resulting player plus whether the real
 -- math.floor survived the chunk. math.floor is always put back and both the
 -- scratch file and its backup are always removed, even when the load raises.
-local function loadContent(content)
+local function loadContent(content, backupContent)
     local realFloor = math.floor
     local path = SAVE_DIR .. SCRATCH_NAME .. ".lua"
     local backupPath = PlayerModel.backupPathFor(path)
 
     love.filesystem.remove(path)
     love.filesystem.remove(backupPath)
-    love.filesystem.write(path, content)
-
-    local ok, result = pcall(PlayerModel.load, path)
+    local ok, result, loadErr = pcall(function()
+        assert(love.filesystem.write(path, content))
+        if backupContent then assert(love.filesystem.write(backupPath, backupContent)) end
+        return PlayerModel.load(path)
+    end)
     local floorIntact = (math.floor == realFloor)
     math.floor = realFloor
 
@@ -41,7 +44,37 @@ local function loadContent(content)
     love.filesystem.remove(backupPath)
 
     if not ok then error(result, 0) end
-    return result, floorIntact
+    return result, floorIntact, loadErr
+end
+
+function T.legacySandbox_bytecode_primary_recovers_readable_backup()
+    local binary = string.dump(function() return { currentRound = 42 } end)
+    local player, _, loadErr = loadContent(binary, "return { currentRound = 7, totalMoney = 275 }")
+    H.equal(player.currentRound, 7)
+    H.equal(player.totalMoney, 275)
+    H.contains(loadErr, "binary", "loading the backup must report why the primary was unreadable")
+    local data, err = Serialize.decode(binary)
+    H.equal(data, nil)
+    H.contains(err, "binary")
+end
+
+function T.legacySandbox_decode_without_setfenv_denies_os()
+    local realSetfenv = setfenv
+    setfenv = nil
+    local ok, data, err = pcall(Serialize.decode, "return { t = os.time() }")
+    setfenv = realSetfenv
+    H.equal(ok, true)
+    H.equal(data, nil)
+    H.contains(err, "os")
+end
+
+function T.legacySandbox_fixture_write_failure_reports_reason()
+    local realWrite = love.filesystem.write
+    love.filesystem.write = function() return false, "scratch write failed" end
+    local ok, err = pcall(loadContent, "return {}")
+    love.filesystem.write = realWrite
+    H.equal(ok, false)
+    H.contains(err, "scratch write failed")
 end
 
 -- Clears the probe global before the body and again afterward, including when
