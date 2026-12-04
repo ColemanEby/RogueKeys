@@ -97,6 +97,7 @@ function RoundState.resume()
     if trainer then
         trainer:resumeClock()
     end
+    if player then player:resumeSession() end
 end
 
 function RoundState.update(dt)
@@ -134,11 +135,13 @@ function RoundState.keypressed(key)
             local exists = not StateManager.loadState or StateManager.loadState("pauseState")
             if exists then
                 trainer:pauseClock()
+                player:pauseSession()
                 pushed = pcall(StateManager.push, "pauseState")
             end
         end
         if not pushed then
             trainer:resumeClock()
+            player:resumeSession()
             StateManager.switch("menuState")
         end
     end

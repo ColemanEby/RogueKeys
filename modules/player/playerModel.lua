@@ -204,6 +204,25 @@ end
 function PlayerModel:startSession()
     self.isInSession = true
     self.sessionStartTime = love.timer.getTime()
+    self.sessionPausedAt = nil
+end
+
+-- Exclude paused wall-clock time from the session timer. A second pause
+-- during the same pause does not move the mark; a pause outside a session
+-- does nothing.
+function PlayerModel:pauseSession()
+    if self.isInSession and not self.sessionPausedAt then
+        self.sessionPausedAt = love.timer.getTime()
+    end
+end
+
+-- Credit the paused span back onto the session start so the pause is not
+-- counted in totalPlayTime. A resume without a matching pause is a no-op.
+function PlayerModel:resumeSession()
+    if self.sessionPausedAt then
+        self.sessionStartTime = self.sessionStartTime + (love.timer.getTime() - self.sessionPausedAt)
+        self.sessionPausedAt = nil
+    end
 end
 
 -- End the current session and record stats. Does not save to disk itself --
@@ -216,7 +235,8 @@ function PlayerModel:endSession(sessionStats)
     end
 
     self.isInSession = false
-    local sessionTime = love.timer.getTime() - self.sessionStartTime
+    local sessionTime = (self.sessionPausedAt or love.timer.getTime()) - self.sessionStartTime
+    self.sessionPausedAt = nil
 
     self.stats.totalPlayTime = (self.stats.totalPlayTime or 0) + sessionTime
     self.stats.totalSessions = (self.stats.totalSessions or 0) + 1
