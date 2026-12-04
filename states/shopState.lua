@@ -41,6 +41,8 @@ local hoveredIndex = nil
 local rerollIndex = 0
 local pendingLayoutChange = nil
 local initError = nil
+local savedDraft = nil
+local draftPlayer, draftSessions = nil, nil
 
 --------------------------------------------------------------------------
 -- Pure helpers (exposed at the bottom for tests/test_shop.lua)
@@ -629,7 +631,14 @@ function ShopState.enter(params)
     local ok, err = pcall(function()
         local player = Context.player()
         keyboardView = KeyboardView.new(player.keyboard)
-        offers = generateOffers(player.keyboard)
+        local sessions = player.stats.totalSessions or 0
+        if savedDraft and savedDraft.player == player and savedDraft.sessions == sessions then
+            offers = savedDraft.offers
+            rerollIndex = savedDraft.rerollIndex
+        else
+            offers = generateOffers(player.keyboard)
+        end
+        draftPlayer, draftSessions = player, sessions
         layoutIds = sortedLayoutIds(ConfigManager:getKeyboardLayouts())
     end)
 
@@ -642,7 +651,20 @@ function ShopState.enter(params)
 end
 
 function ShopState.exit()
+    local keptRerollIndex = rerollIndex
+    local hadError = initError
     resetState()
+    if draftPlayer and not hadError then
+        savedDraft = {
+            player = draftPlayer,
+            sessions = draftSessions,
+            offers = offers,
+            rerollIndex = keptRerollIndex,
+        }
+    else
+        savedDraft = nil
+    end
+    draftPlayer, draftSessions = nil, nil
     offers = {}
     layoutIds = {}
     keyboardView = nil

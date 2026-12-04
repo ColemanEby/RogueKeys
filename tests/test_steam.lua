@@ -47,6 +47,8 @@ end
 
 local function purchaseShopItem(player, item)
     player.totalMoney = item.cost
+    -- each purchase stands for a shop visit after another finished round, so the shop rolls a new draft
+    player.stats.totalSessions = (player.stats.totalSessions or 0) + 1
     enterShop(player)
     ShopState.getOffers()[1] = item
     ShopState.keypressed("return")
