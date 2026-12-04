@@ -304,8 +304,12 @@ function PlayerModel:endSession(sessionStats)
             Steam.unlockAchievement("ACCURACY_SURGEON")
         end
 
-        -- Perfect round: no mistakes across at least one keystroke.
-        if sessionStats.mistakes == 0 and (sessionStats.keystrokes or 0) > 0 then
+        -- Perfect round: no mistakes across at least one keystroke, and the
+        -- round must actually have been typed to its end -- a round ended by
+        -- the clock is not a perfect round. `~= false` keeps hand-built stats
+        -- tables without the field behaving as before.
+        if sessionStats.mistakes == 0 and (sessionStats.keystrokes or 0) > 0
+            and sessionStats.textCompleted ~= false then
             self.stats.roundsWithoutError = (self.stats.roundsWithoutError or 0) + 1
             self.stats.perfectRounds = (self.stats.perfectRounds or 0) + 1
             Steam.unlockAchievement("PERFECT_ROUND")

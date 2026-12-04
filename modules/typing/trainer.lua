@@ -463,6 +463,7 @@ function TypingTrainer:getStats()
         score = self.score,
         highscore = self.highscore,
         completed = self.finished,
+        textCompleted = #self.typed >= #self.text,
         paused = self:wasPaused(),
     }
 end
