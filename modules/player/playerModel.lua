@@ -439,8 +439,19 @@ function PlayerModel:changeKeyboard(keyboardLayout)
     end
 end
 
--- Calculate the required score for the current round
+-- Calculate the required score for the current round. The active run owns the
+-- score gate (modules/game/run.lua adds a per-endless-tier multiplier on top
+-- of the same base curve), so roundState, the results screens and the
+-- game-over gate must all read through it. The require is lazy and pcall'd,
+-- and the method is duck-typed, so standalone models and bare-table runs keep
+-- falling back to the legacy curve.
 function PlayerModel:getRequiredScore()
+    local contextLoaded, Context = pcall(require, "modules/game/context")
+    local run = contextLoaded and type(Context) == "table" and Context.run or nil
+    if run and type(run.getRequiredScore) == "function" then
+        return run:getRequiredScore(self.currentRound)
+    end
+
     local baseRequirement = 20
     local scaleFactor = 1.2
 

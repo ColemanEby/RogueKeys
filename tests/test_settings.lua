@@ -212,6 +212,50 @@ function T.layout_row_preserves_installed_items_across_the_change()
     end)
 end
 
+-- ---- layout row seeds from the player ------------------------------------
+-- The row used to display only the config default, so a layout bought in the
+-- shop (which changes the player's keyboard, not the config) showed a stale
+-- value on entering Settings and stepped from the wrong place.
+
+function T.layout_row_from_player_shows_current_layout_on_enter()
+    withLayoutScratch(function(player)
+        player:changeKeyboard("dvorak")
+        SettingsState.enter()
+
+        H.equal(SettingsState._getRowValue("layout"), "dvorak",
+            "entering Settings must seed the layout row from the player's keyboard")
+    end)
+end
+
+function T.layout_row_from_player_step_moves_past_the_players_layout()
+    withLayoutScratch(function(player)
+        player:changeKeyboard("dvorak")
+        SettingsState.enter()
+
+        for _ = 1, 6 do SettingsState.keypressed("down") end
+        SettingsState.keypressed("right")
+
+        H.equal(SettingsState._getRowValue("layout"), "qwerty",
+            "stepping past dvorak in the row's own order wraps to qwerty")
+        H.equal(player.selectedKeyboardLayout, "qwerty",
+            "the stepped layout was not applied to the player")
+    end)
+end
+
+function T.layout_row_from_player_falls_back_to_config_without_a_player()
+    local originalConfig = ConfigManager:get("gameplay.layout", "qwerty")
+    local realPlayer = Context.player
+    Context.player = function() return nil end
+    ConfigManager:set("gameplay.layout", "dvorak")
+
+    SettingsState.enter()
+    H.equal(SettingsState._getRowValue("layout"), "dvorak",
+            "with no player on Context the row must show the config value")
+
+    Context.player = realPlayer
+    ConfigManager:set("gameplay.layout", originalConfig)
+end
+
 function T.layout_row_setter_survives_a_nil_player()
     local originalConfig = ConfigManager:get("gameplay.layout", "qwerty")
     local realPlayer = Context.player
