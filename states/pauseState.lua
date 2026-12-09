@@ -42,13 +42,16 @@ end
 
 -- Resume the underlying state. Falls back to switching straight to the round
 -- if this state was entered without ever being pushed.
-function PauseState.resume()
+local function resumeRound()
     if type(StateManager.pop) == "function" then
         local ok = pcall(StateManager.pop)
         if ok then return end
     end
     StateManager.switch("roundState")
 end
+
+-- Called by StateManager.pop() when an overlay above the pause menu (settings) closes and has nothing to rebuild: the menu just stays as it was.
+function PauseState.resume() end
 
 local function goToSettings()
     local pushed = false
@@ -75,7 +78,7 @@ local function abandonRun()
         pcall(under.exit)
     end
 
-    local ok = pcall(StateManager.switch, "gameOverState")
+    local ok = pcall(StateManager.switch, "gameOverState", { reason = "abandoned" })
     if not ok then
         StateManager.switch("menuState")
     end
@@ -84,7 +87,7 @@ end
 local function activate(index)
     if index == 1 then
         confirmingAbandon = false
-        PauseState.resume()
+        resumeRound()
     elseif index == 2 then
         confirmingAbandon = false
         goToSettings()
@@ -147,7 +150,7 @@ function PauseState.keypressed(key)
         if confirmingAbandon then
             confirmingAbandon = false
         else
-            PauseState.resume()
+            resumeRound()
         end
     elseif key == "up" then
         confirmingAbandon = false

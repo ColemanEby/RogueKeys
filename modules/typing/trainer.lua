@@ -137,6 +137,8 @@ function TypingTrainer.new(options)
     -- Typing progress state
     self.typed = {}            -- { char, correct, trulyCorrect, streakViolated, points, procs } per keystroke
     self.startTime = nil       -- set on first keystroke, not construction -- see below
+    self.pausedAt = nil        -- wall clock when the round clock was paused, or nil
+    self.pausedDuringRound = false
     self.finished = false
     self.correctCount = 0
     self.mistakes = 0
@@ -397,7 +399,35 @@ end
 function TypingTrainer:getTimeTaken()
     if not self.startTime then return 0 end
     if self.finished then return self.endTime - self.startTime end
+    if self.pausedAt then return self.pausedAt - self.startTime end
     return love.timer.getTime() - self.startTime
+end
+
+-- Freeze the round clock while an overlay (pauseState) is on top of us. Only
+-- the first call per pause counts; a round paused at least once is marked even
+-- if it is later abandoned via Quit.
+function TypingTrainer:pauseClock()
+    if self.startTime and not self.finished and not self.pausedAt then
+        self.pausedAt = love.timer.getTime()
+        self.pausedDuringRound = true
+    end
+end
+
+-- Unfreeze: shift startTime forward by however long the freeze lasted.
+function TypingTrainer:resumeClock()
+    if self.pausedAt then
+        self.startTime = self.startTime + (love.timer.getTime() - self.pausedAt)
+        self.pausedAt = nil
+    end
+end
+
+function TypingTrainer:wasPaused()
+    return self.pausedDuringRound == true
+end
+
+function TypingTrainer:getTimeRemaining()
+    if not self.timeLimit or self.timeLimit <= 0 then return nil end
+    return math.max(0, self.timeLimit - self:getTimeTaken())
 end
 
 function TypingTrainer:getAccuracy()
@@ -433,6 +463,8 @@ function TypingTrainer:getStats()
         score = self.score,
         highscore = self.highscore,
         completed = self.finished,
+        textCompleted = #self.typed >= #self.text,
+        paused = self:wasPaused(),
     }
 end
 
@@ -721,7 +753,7 @@ function TypingTrainer:draw(x, y, width, height)
     rowY = rowY + smallFont:getHeight() + Theme.spacing.sm
 
     if self.mutators.timed_burst and self.timeLimit > 0 then
-        local remaining = math.max(0, self.timeLimit - self:getTimeTaken())
+        local remaining = self:getTimeRemaining()
         Theme.setColor(remaining <= 5 and "wrong" or "warning")
         love.graphics.printf(string.format("%.1fs", remaining), x, rowY, width, "center")
     end

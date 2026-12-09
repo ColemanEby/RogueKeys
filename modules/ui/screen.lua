@@ -86,6 +86,34 @@ function Screen.toWindow(x, y)
     return x * scale + offsetX, y * scale + offsetY
 end
 
+-- Apply saved video settings at startup. The settings screen (setFullscreen /
+-- setVsync) and the F11 handler already do exactly this live; running the same
+-- sequence once on boot makes a saved Fullscreen/VSync choice win over the
+-- defaults in conf.lua. A windowed window needs no setFullscreen call, so only
+-- an explicit true turns it fullscreen; vsync maps to the 1/0 the window wants.
+function Screen.applyVideoConfig(fullscreen, vsync)
+    if fullscreen == true then
+        love.window.setFullscreen(true, "desktop")
+        Screen.resize(love.graphics.getDimensions())
+    end
+
+    if vsync == false then
+        love.window.setVSync(0)
+    else
+        love.window.setVSync(1)
+    end
+end
+
+-- Toggle windowed/fullscreen (the F11 key). The window is the source of truth,
+-- so this flips whatever it currently is. Returns the NEW state so callers can
+-- keep the saved video.fullscreen setting in step with the window.
+function Screen.toggleFullscreen()
+    local full = not love.window.getFullscreen()
+    love.window.setFullscreen(full, "desktop")
+    Screen.resize(love.graphics.getDimensions())
+    return full
+end
+
 function Screen.getWidth() return Screen.WIDTH end
 function Screen.getHeight() return Screen.HEIGHT end
 function Screen.getDimensions() return Screen.WIDTH, Screen.HEIGHT end

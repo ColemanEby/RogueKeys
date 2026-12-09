@@ -30,10 +30,14 @@ function PlayerModel.backupPathFor(path)
 end
 
 -- Bump t[key] to value if value is present and larger than the current max.
+-- Returns true when the max was raised, false otherwise, so callers can tell
+-- a record beat apart from a mere session.
 local function bumpMax(t, key, value)
     if value and value > (t[key] or 0) then
         t[key] = value
+        return true
     end
+    return false
 end
 
 -- Per-run counters, distinct from the lifetime `stats` table. Reset whenever
@@ -47,6 +51,7 @@ local function freshRunStats()
         bestStreak = 0,
         moneyEarned = 0,
         roundsPlayed = 0,
+        pausedRounds = 0,
     }
 end
 
@@ -67,6 +72,7 @@ local function loadMatchHistory(raw)
                 mistakes = match.mistakes or 0,
                 apm = match.apm or 0,
                 moneyEarned = match.moneyEarned or 0,
+                paused = match.paused == true,
             }
         end
     end
@@ -198,6 +204,25 @@ end
 function PlayerModel:startSession()
     self.isInSession = true
     self.sessionStartTime = love.timer.getTime()
+    self.sessionPausedAt = nil
+end
+
+-- Exclude paused wall-clock time from the session timer. A second pause
+-- during the same pause does not move the mark; a pause outside a session
+-- does nothing.
+function PlayerModel:pauseSession()
+    if self.isInSession and not self.sessionPausedAt then
+        self.sessionPausedAt = love.timer.getTime()
+    end
+end
+
+-- Credit the paused span back onto the session start so the pause is not
+-- counted in totalPlayTime. A resume without a matching pause is a no-op.
+function PlayerModel:resumeSession()
+    if self.sessionPausedAt then
+        self.sessionStartTime = self.sessionStartTime + (love.timer.getTime() - self.sessionPausedAt)
+        self.sessionPausedAt = nil
+    end
 end
 
 -- End the current session and record stats. Does not save to disk itself --
@@ -210,7 +235,8 @@ function PlayerModel:endSession(sessionStats)
     end
 
     self.isInSession = false
-    local sessionTime = love.timer.getTime() - self.sessionStartTime
+    local sessionTime = (self.sessionPausedAt or love.timer.getTime()) - self.sessionStartTime
+    self.sessionPausedAt = nil
 
     self.stats.totalPlayTime = (self.stats.totalPlayTime or 0) + sessionTime
     self.stats.totalSessions = (self.stats.totalSessions or 0) + 1
@@ -243,7 +269,9 @@ function PlayerModel:endSession(sessionStats)
 
         if sessionStats.wpm then matchData.wpm = sessionStats.wpm end
         local oldBestWPM = self.stats.bestWPM or 0
-        bumpMax(self.stats, "bestWPM", sessionStats.wpm)
+        if bumpMax(self.stats, "bestWPM", sessionStats.wpm) then
+            self.runStats.newBestWPM = true
+        end
         bumpMax(self.runStats, "bestWPM", sessionStats.wpm)
         local newBestWPM = self.stats.bestWPM or 0
         if oldBestWPM < 60 and newBestWPM >= 60 then
@@ -257,10 +285,14 @@ function PlayerModel:endSession(sessionStats)
         end
 
         if sessionStats.accuracy then matchData.accuracy = sessionStats.accuracy end
-        bumpMax(self.stats, "bestAccuracy", sessionStats.accuracy)
+        if bumpMax(self.stats, "bestAccuracy", sessionStats.accuracy) then
+            self.runStats.newBestAccuracy = true
+        end
         bumpMax(self.runStats, "bestAccuracy", sessionStats.accuracy)
 
-        bumpMax(self.stats, "bestStreak", sessionStats.longestStreak)
+        if bumpMax(self.stats, "bestStreak", sessionStats.longestStreak) then
+            self.runStats.newBestStreak = true
+        end
         bumpMax(self.runStats, "bestStreak", sessionStats.longestStreak)
 
         if sessionStats.score and type(sessionStats.score) == "number" then
@@ -272,8 +304,12 @@ function PlayerModel:endSession(sessionStats)
             Steam.unlockAchievement("ACCURACY_SURGEON")
         end
 
-        -- Perfect round: no mistakes across at least one keystroke.
-        if sessionStats.mistakes == 0 and (sessionStats.keystrokes or 0) > 0 then
+        -- Perfect round: no mistakes across at least one keystroke, and the
+        -- round must actually have been typed to its end -- a round ended by
+        -- the clock is not a perfect round. `~= false` keeps hand-built stats
+        -- tables without the field behaving as before.
+        if sessionStats.mistakes == 0 and (sessionStats.keystrokes or 0) > 0
+            and sessionStats.textCompleted ~= false then
             self.stats.roundsWithoutError = (self.stats.roundsWithoutError or 0) + 1
             self.stats.perfectRounds = (self.stats.perfectRounds or 0) + 1
             Steam.unlockAchievement("PERFECT_ROUND")
@@ -293,6 +329,10 @@ function PlayerModel:endSession(sessionStats)
         end
 
         self.runStats.roundsPlayed = (self.runStats.roundsPlayed or 0) + 1
+        matchData.paused = sessionStats.paused == true
+        if matchData.paused then
+            self.runStats.pausedRounds = (self.runStats.pausedRounds or 0) + 1
+        end
 
         matchData.timestamp = os.time()
         self:addMatchToHistory(matchData)
@@ -438,6 +478,7 @@ function PlayerModel:advanceRound(score)
         -- Update max round reached
         if self.currentRound > self.maxRoundReached then
             self.maxRoundReached = self.currentRound
+            self.runStats.newMaxRound = true
         end
 
         -- Save after advancing round
@@ -537,6 +578,16 @@ function PlayerModel:save(path)
     -- Ensure save directory exists
     FileManager.ensureDirectoryExists("save")
 
+    -- Roll the last good save into the backup before overwriting the primary,
+    -- so a primary cut short by a crash still has a decodable copy behind it.
+    -- Only content that still decodes is ever copied, which keeps a damaged
+    -- primary from clobbering a good backup, and the first save of a new name
+    -- creates no backup at all.
+    local previous = FileManager.loadFromFile(path)
+    if previous and type(Serialize.decode(previous)) == "table" then
+        FileManager.saveToFile(PlayerModel.backupPathFor(path), previous)
+    end
+
     -- Try to save using FileManager
     local success = FileManager.saveToFile(path, serialized)
 
@@ -566,55 +617,73 @@ function PlayerModel:saveIfDirty(path)
     return self:save(path)
 end
 
--- Enhanced load method with improved error handling
-function PlayerModel.load(path)
-    path = path or SAVE_PATH
+-- Shallow copy of a library table. A copy rather than the original, so a chunk
+-- run against it can never write through to the real shared table.
+local function shallowCopyLibrary(lib)
+    local copy = {}
+    for k, v in pairs(lib) do copy[k] = v end
+    return copy
+end
 
-    -- First try to load the primary save file
-    local content = FileManager.loadFromFile(path)
+-- The whitelist environment the legacy chunk runs in. A plain load() would
+-- hand a save file the whole game (os, io, love, require, every module table),
+-- which lets a damaged or hand-edited save reach the operating system and set
+-- stray globals in the running game. Anything outside this list raises inside
+-- the decoder's pcall. Copy the libraries because legacy saves may modify them.
+local function legacySaveEnvironment()
+    return {
+        tonumber = tonumber,
+        tostring = tostring,
+        math = shallowCopyLibrary(math),
+        string = shallowCopyLibrary(string),
+    }
+end
 
-    -- If primary save failed, try the backup
-    if not content then
-        content = FileManager.loadFromFile(PlayerModel.backupPathFor(path))
-    end
-
-    -- If no save data found, create a new player. Still bind savePath so any
-    -- future save() from this instance lands at the path it was asked for.
-    if not content then
-        local player = PlayerModel.new()
-        player.savePath = path
-        return player
-    end
+-- Return the data and migration flag, or a reason if the save is unreadable.
+local function decodeSaveContent(content, readErr)
+    if not content then return nil, false, readErr end
 
     -- Current format: a sandboxed, serpent-produced chunk.
     local data = Serialize.decode(content)
-    local migrated = false
-
-    if not data then
-        -- Fall back to the legacy hand-rolled format (a plain, unsandboxed
-        -- Lua chunk) so an old save is never lost. Re-saved below so this
-        -- only ever has to happen once per file.
-        local func, loadErr = load(content)
-        if func then
-            local ok, legacyData = pcall(func)
-            if ok and type(legacyData) == "table" then
-                data = legacyData
-                migrated = true
-            else
-                print("PlayerModel: Error executing legacy save file: " .. tostring(legacyData))
-            end
-        else
-            print("PlayerModel: Error parsing save file: " .. tostring(loadErr))
-        end
+    if type(data) == "table" then
+        return data, false
     end
 
-    -- Corrupt or truncated save: fall back to a fresh player rather than
-    -- throwing out of PlayerModel.load.
+    -- Fall back to the legacy hand-rolled format so an old save is never lost.
+    -- The chunk is plain Lua written without a sandbox, so it runs against a
+    -- whitelist environment instead of the live global table. Re-saved by the
+    -- caller so this only ever has to happen once per file.
+    local legacyData, err = Serialize.decodeInEnvironment(content, legacySaveEnvironment())
+    return legacyData, legacyData ~= nil, err
+end
+
+-- When the primary cannot be loaded, return its diagnostic alongside the
+-- player recovered from backup (or the fresh player if both reads failed).
+function PlayerModel.load(path)
+    path = path or SAVE_PATH
+
+    -- First try the primary save file; fall back to the backup whenever the
+    -- primary is missing or unreadable (a crash can leave it truncated into
+    -- something that no longer decodes).
+    local data, migrated, loadErr = decodeSaveContent(FileManager.loadFromFile(path))
+    if type(data) ~= "table" then
+        loadErr = path .. ": " .. loadErr
+        local backupPath = PlayerModel.backupPathFor(path)
+        local backupErr
+        data, migrated, backupErr = decodeSaveContent(FileManager.loadFromFile(backupPath))
+        if backupErr then loadErr = loadErr .. "; " .. backupPath .. ": " .. backupErr end
+        print("PlayerModel: " .. loadErr)
+    end
+
+    -- Corrupt, truncated or simply absent save: fall back to a fresh player
+    -- rather than throwing out of PlayerModel.load. Still bind savePath so
+    -- any future save() from this instance lands at the path it was asked
+    -- for.
     if type(data) ~= "table" then
         print("PlayerModel: Save file is unreadable, starting a fresh player")
         local player = PlayerModel.new()
         player.savePath = path
-        return player
+        return player, loadErr
     end
 
     -- Create a new player model
@@ -673,6 +742,34 @@ function PlayerModel.load(path)
         end
     end
 
+    -- A hand-edited or damaged save can put the player on impossible values:
+    -- round 0 (a score gate of 0), half rounds, infinity/NaN, a maxRoundReached
+    -- below the round actually being played, or negative money/stats.
+    -- getRequiredScore() is math.floor(20 * currentRound ^ 1.2), so only whole
+    -- rounds from 1 up make sense. Clamp everything back into a playable range
+    -- now that every field above has been copied onto `player`.
+    local function isFinite(v)
+        return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+    end
+
+    local function cleanRound(v)
+        if not isFinite(v) or v < 1 then return 1 end
+        return math.floor(v)
+    end
+
+    player.currentRound = cleanRound(player.currentRound)
+    player.maxRoundReached = math.max(cleanRound(player.maxRoundReached), player.currentRound)
+
+    if not isFinite(player.totalMoney) or player.totalMoney < 0 then
+        player.totalMoney = 0
+    end
+
+    for _, statName in ipairs(PlayerModel.STAT_FIELDS) do
+        if not isFinite(player.stats[statName]) or player.stats[statName] < 0 then
+            player.stats[statName] = 0
+        end
+    end
+
     player.matchHistory = loadMatchHistory(data.matchHistory)
 
     if migrated then
@@ -681,7 +778,7 @@ function PlayerModel.load(path)
         player:save()
     end
 
-    return player
+    return player, loadErr
 end
 
 return PlayerModel

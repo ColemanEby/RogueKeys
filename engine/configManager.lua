@@ -150,6 +150,25 @@ local function mergeTable(target, source)
     return target
 end
 
+-- Like mergeTable, but a loaded value whose kind differs from the default is
+-- discarded instead of applied: one wrong-kind entry (text where a number
+-- belongs) used to flow straight through and break whatever read it. A key
+-- with no default passes through unchanged; matching kinds override as usual.
+local function mergeTyped(target, source, label)
+    for k, v in pairs(source) do
+        local current = target[k]
+        if current ~= nil and type(current) ~= type(v) then
+            print("ConfigManager: ignoring '" .. label .. "." .. tostring(k) ..
+                "' (expected " .. type(current) .. ", got " .. type(v) .. "), keeping the default")
+        elseif type(v) == "table" and type(current) == "table" then
+            mergeTyped(current, v, label .. "." .. tostring(k))
+        else
+            target[k] = v
+        end
+    end
+    return target
+end
+
 function ConfigManager:init()
     self.configs = deepCopy(self.defaultConfigs)
     self.dirty = {}
@@ -237,7 +256,7 @@ function ConfigManager:loadConfig(configName)
     -- Merge with defaults to ensure all keys exist (e.g. newly-added settings).
     if self.defaultConfigs[configName] then
         local merged = deepCopy(self.defaultConfigs[configName])
-        mergeTable(merged, config)
+        mergeTyped(merged, config, configName)
         self.configs[configName] = merged
     else
         self.configs[configName] = config

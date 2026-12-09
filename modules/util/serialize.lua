@@ -33,23 +33,25 @@ function Serialize.encode(value)
     return "return " .. body
 end
 
--- Parse a chunk produced by Serialize.encode. Returns (value) on success or
--- (nil, error) on failure. The chunk runs in an empty environment, so a
--- corrupted save cannot reach into the game.
-function Serialize.decode(chunk)
+-- Both current and legacy saves are text. Lua 5.1 ignores the mode argument
+-- to loadstring, so reject the binary signature before invoking the loader.
+function Serialize.decodeInEnvironment(chunk, env)
     if type(chunk) ~= "string" or chunk == "" then
         return nil, "empty chunk"
     end
-
-    local loader = loadstring or load
-    local fn, err = loader(chunk, "=save")
-    if not fn then
-        return nil, "parse error: " .. tostring(err)
+    if chunk:byte(1) == 27 then
+        return nil, "binary save chunks are not supported"
     end
 
-    -- Sandbox: Lua 5.1/LuaJIT uses setfenv, 5.2+ uses the load env argument.
+    local fn, err
     if setfenv then
-        setfenv(fn, {})
+        fn, err = loadstring(chunk, "=save", "t")
+        if fn then setfenv(fn, env) end
+    else
+        fn, err = load(chunk, "=save", "t", env)
+    end
+    if not fn then
+        return nil, "parse error: " .. tostring(err)
     end
 
     local ok, value = pcall(fn)
@@ -61,6 +63,11 @@ function Serialize.decode(chunk)
     end
 
     return value
+end
+
+-- Decode current saves in an empty environment.
+function Serialize.decode(chunk)
+    return Serialize.decodeInEnvironment(chunk, {})
 end
 
 return Serialize

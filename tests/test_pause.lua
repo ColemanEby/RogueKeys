@@ -115,7 +115,7 @@ return {
         finishTransition(SM)
         H.equal(SM.current.name, "FakeGameOver")
         H.isFalse(SM.transitioning)
-        H.equal(enterParams, "none")
+        H.isTrue(type(enterParams) == "table" and enterParams.reason == "abandoned", "abandon must tell game over why")
         H.equal(#SM.overlayStack, 0)
         leaveClean(SM)
     end,

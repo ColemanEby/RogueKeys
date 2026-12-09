@@ -56,6 +56,20 @@ function GameOverState.isNewBest(current, best)
     return current > best
 end
 
+-- The four game-over "new best" callouts, read from the per-run flags that
+-- PlayerModel:endSession/advanceRound set at the moment a lifetime record is
+-- beaten. A comparison of the run best against the lifetime best can't work
+-- here: endSession raises both in the same call, so by game over the run best
+-- never exceeds the lifetime best. A missing flag means false.
+function GameOverState.newBestFlags(runStats)
+    return {
+        wpm = runStats.newBestWPM == true,
+        accuracy = runStats.newBestAccuracy == true,
+        streak = runStats.newBestStreak == true,
+        round = runStats.newMaxRound == true,
+    }
+end
+
 -- The highest-bonus installed key, i.e. the "MVP". Returns nil with no
 -- upgrades installed. Ties break alphabetically so the result is
 -- deterministic regardless of pairs() iteration order. Per-key contribution
@@ -157,7 +171,6 @@ function GameOverState.enter(params)
     end
 
     local player = Context.player()
-    local lifetime = safeCall(player, "getStats") or {}
     local runStats = GameOverState.getStatsSource(player)
 
     local round = params.round or (player and player.currentRound) or 1
@@ -181,12 +194,7 @@ function GameOverState.enter(params)
             moneyEarned = readStat(runStats, "moneyEarned") or 0,
         },
         mvp = mvp,
-        newBest = {
-            wpm = GameOverState.isNewBest(wpm, lifetime.bestWPM or 0),
-            accuracy = GameOverState.isNewBest(accuracy, lifetime.bestAccuracy or 0),
-            streak = GameOverState.isNewBest(streak, lifetime.bestStreak or 0),
-            round = GameOverState.isNewBest(round, (player and player.maxRoundReached) or 0),
-        },
+        newBest = GameOverState.newBestFlags(runStats),
         selected = 1,
         hoverIndex = nil,
         buttons = buildButtons(),
@@ -331,7 +339,7 @@ function GameOverState.keypressed(key)
     elseif key == "return" or key == "kpenter" or key == "space" then
         local b = buttons[current.selected]
         if b and b.action then
-            Audio.playSfx("confirm")
+            Audio.playSfx("ui_confirm")
             b.action()
         end
     elseif key == "escape" then
@@ -364,7 +372,7 @@ function GameOverState.mousepressed(x, y, button)
     if button ~= 1 then return end
     local b = buttonAt(x, y)
     if b and b.action then
-        Audio.playSfx("confirm")
+        Audio.playSfx("ui_confirm")
         b.action()
     end
 end

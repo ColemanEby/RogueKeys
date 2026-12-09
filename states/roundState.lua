@@ -10,6 +10,7 @@ local Context = require("modules/game/context")
 local Screen = require("modules/ui/screen")
 local Theme = require("modules/ui/theme")
 local Steam = require("modules/steam/steam")
+local ConfigManager = require("engine/configManager")
 
 local RoundState = {
     name = "RoundState",
@@ -21,9 +22,16 @@ local player = nil
 local sampleText = "The quick brown fox jumps over the lazy dog."
 
 -- Money earned for a round. Pulled out to a named function so it is testable
--- headless without standing up a trainer/graphics context.
+-- headless without standing up a trainer/graphics context. The progression
+-- moneyMultiplier setting scales the payout; unusable values fall back to 1,
+-- which keeps the default payout exactly half the score floored.
 function RoundState.calculateMoney(score)
-    return math.floor((score or 0) * 0.5)
+    local multiplier = ConfigManager:get("progression.moneyMultiplier", 1)
+    if type(multiplier) ~= "number" or multiplier ~= multiplier
+        or multiplier < 0 or multiplier == math.huge then
+        multiplier = 1
+    end
+    return math.floor((score or 0) * 0.5 * multiplier)
 end
 
 function RoundState.enter()
@@ -86,6 +94,10 @@ end
 -- Called by StateManager when an overlay pushed on top of us (pauseState)
 -- pops back. The trainer holds its own state, so there is nothing to rebuild.
 function RoundState.resume()
+    if trainer then
+        trainer:resumeClock()
+    end
+    if player then player:resumeSession() end
 end
 
 function RoundState.update(dt)
@@ -122,10 +134,14 @@ function RoundState.keypressed(key)
         if StateManager.push then
             local exists = not StateManager.loadState or StateManager.loadState("pauseState")
             if exists then
+                trainer:pauseClock()
+                player:pauseSession()
                 pushed = pcall(StateManager.push, "pauseState")
             end
         end
         if not pushed then
+            trainer:resumeClock()
+            player:resumeSession()
             StateManager.switch("menuState")
         end
     end
