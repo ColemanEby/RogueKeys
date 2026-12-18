@@ -3,6 +3,7 @@
 -- canvas so it stays crisp at any window size.
 
 local StateManager = require("engine/stateManager")
+local Context = require("modules/game/context")
 local Theme = require("modules/ui/theme")
 local Screen = require("modules/ui/screen")
 local Background = require("modules/ui/background")
@@ -21,8 +22,40 @@ local function safeSwitch(name, opts)
     end
 end
 
+-- Run carries the round/tier/mutator contract that roundState reads back off
+-- Context.run. Without it every boss round runs unmutated and the tier score
+-- gates never scale, so "Start Run" must create one before switching. The
+-- require is guarded the same way the state switch is: a broken Run module
+-- degrades to a run-less round instead of bricking the menu.
+local runLoaded, Run = pcall(require, "modules/game/run")
+if not runLoaded then Run = nil end
+
+local function startRun()
+    -- A fresh run must clear the player's round/difficulty first. Exiting a
+    -- round mid-play (Escape -> menuState fallback) leaves player.currentRound
+    -- above 1, and roundState.enter reads player.currentRound for difficulty,
+    -- display and text generation -- so without this reset a "new" run would
+    -- silently inherit the previous round's difficulty. Guarded with pcall so a
+    -- missing or broken player degrades to a run-less reset instead of
+    -- crashing the menu (same spirit as the guarded Run require above).
+    pcall(function() Context.player():resetProgress() end)
+    if Run then
+        Context.setRun(Run.new())
+    end
+    -- Same argument as above, one level down: the keyboard's round bookkeeping
+    -- (grace charges spent, echo points banked) is keyed by round, so a second
+    -- run would inherit the first one's unless it is cleared here too. Guarded
+    -- because tests and other units stub the player with a bare keyboard table.
+    local ok, player = pcall(Context.player)
+    local keyboard = ok and player and player.keyboard
+    if keyboard and keyboard.resetRunState then
+        pcall(keyboard.resetRunState, keyboard)
+    end
+    safeSwitch("roundState")
+end
+
 local menuItems = {
-    { text = "Start Run",     action = function() safeSwitch("roundState") end },
+    { text = "Start Run",     action = startRun },
     { text = "Keyboard Shop", action = function() safeSwitch("shopState", { returnTo = "menuState" }) end },
     { text = "Statistics",    action = function() safeSwitch("statsState") end },
     { text = "Settings",      action = function() safeSwitch("settingsState") end },

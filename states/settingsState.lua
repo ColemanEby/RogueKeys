@@ -27,6 +27,7 @@ local selectedRow = 1
 local confirmSelected = 2 -- default to "Cancel" so a stray Enter is harmless
 local draggingRow = nil
 local cachedRows = nil
+local layoutSeed = nil
 
 -- ---- config helpers ------------------------------------------------------
 
@@ -53,6 +54,19 @@ local function optionIndex(options, value)
         if v == value then return i end
     end
     return 1
+end
+
+-- The player's current keyboard layout name, or nil when there is no player
+-- with a keyboard on Context. pcall so a between-sessions/missing player
+-- can't crash the screen build.
+local function currentPlayerLayout()
+    local ok, value = pcall(function()
+        local p = Context.player()
+        if p and p.keyboard then return p.selectedKeyboardLayout end
+        return nil
+    end)
+    if ok and type(value) == "string" then return value end
+    return nil
 end
 
 -- Clamp + persist + apply live. This is exactly what the sliders call on
@@ -104,9 +118,15 @@ local function buildRows()
             get = function() return getBool("video.vsync", true) end,
             set = function(v) setVsync(v) end },
         { id = "layout", type = "select", label = "Keyboard Layout", options = LAYOUTS,
-            get = function() return getString("gameplay.layout", "qwerty") end,
+            get = function()
+                -- Seeded on entry from the player so a layout bought in the
+                -- shop shows here even when the config default is stale.
+                if layoutSeed then return layoutSeed end
+                return getString("gameplay.layout", "qwerty")
+            end,
             set = function(v)
                 ConfigManager:set("gameplay.layout", v)
+                layoutSeed = nil
                 -- Persisting alone left the live player on its old layout (the
                 -- shop's layout tab applies via changeKeyboard; this row must
                 -- too). pcall so a missing/between-sessions player can't crash.
@@ -132,6 +152,14 @@ function SettingsState._setRowValue(id, value)
             row.set(value)
             return row.get()
         end
+    end
+    return nil
+end
+
+-- Read a row's current display value by id, without changing anything.
+function SettingsState._getRowValue(id)
+    for _, row in ipairs(getRows()) do
+        if row.id == id then return row.get() end
     end
     return nil
 end
@@ -198,6 +226,7 @@ function SettingsState.enter(params)
     selectedRow = 1
     confirmSelected = 2
     draggingRow = nil
+    layoutSeed = currentPlayerLayout()
     cachedRows = nil
 end
 

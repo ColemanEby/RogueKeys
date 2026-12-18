@@ -108,23 +108,32 @@ local function layoutButtons(list)
 end
 
 -- Advance to the next difficulty tier. Prefers modules/game/run.lua's own
--- advance if it exposes one; otherwise keeps rounds going with a raised
--- difficulty scalar stashed on Context.run so at least *something* escalates.
+-- advance if it exposes one, installing the fresh Run it returns as the active
+-- run; otherwise (no run, or a legacy plain-table run without Run methods)
+-- builds a real Run at the escalated tier, because roundState.enter calls
+-- Context.run:getMutators and a plain table would crash there.
 local function continueEndless()
+    -- roundState.enter reads player.currentRound for difficulty scaling and
+    -- mutator selection, so the player must be rewound to round 1 before the
+    -- switch or the next tier opens on the finished tier's last round.
+    safeCall(Context.player(), "resetProgress")
+    -- Rounds restart at 1, so per-round grace use and the echo bank from the
+    -- finished tier must not carry over. Items and money are untouched.
+    local endlessPlayer = Context.player()
+    safeCall(endlessPlayer and endlessPlayer.keyboard, "resetRunState")
+
     local run = Context.run
 
-    if runOk and Run and run and type(run.advanceTier) == "function" then
-        local ok = pcall(run.advanceTier, run)
-        if ok then
+    if run and type(run.nextTier) == "function" then
+        local ok, nextRun = pcall(run.nextTier, run)
+        if ok and nextRun then
+            Context.setRun(nextRun)
             StateManager.switch("roundState")
             return
         end
     end
 
-    run = run or {}
-    run.endlessMultiplier = (run.endlessMultiplier or 1.0) * 1.15
-    run.tier = (run.tier or 1) + 1
-    Context.setRun(run)
+    Context.setRun(Run.new({ tier = (run and run.tier or 1) + 1 }))
     StateManager.switch("roundState")
 end
 
@@ -348,6 +357,12 @@ function VictoryState.keypressed(key)
             b.action()
         end
     elseif key == "escape" then
+        -- Back to the menu abandons the finished run, so drop it from Context
+        -- (the same Context.clearRun() game over uses) instead of leaving a
+        -- completed run visible to anything that inspects Context in between
+        -- runs. Continue (Endless) is the only path that keeps a run, and it
+        -- replaces it via setRun rather than this branch.
+        Context.clearRun()
         StateManager.switch("menuState")
     end
 end

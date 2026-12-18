@@ -10,6 +10,8 @@ local Theme = require("modules/ui/theme")
 local Screen = require("modules/ui/screen")
 local Audio = require("modules/audio/audio")
 
+local runOk, Run = pcall(require, "modules/game/run")
+
 local GameOverState = { name = "GameOverState", logical = true }
 
 -- ---------------------------------------------------------------------------
@@ -138,6 +140,14 @@ local function buildButtons()
             action = function()
                 Context.clearRun()
                 safeCall(Context.player(), "resetProgress")
+                if runOk and Run then
+                    Context.setRun(Run.new())
+                end
+                -- A retry starts at round 1 again, so the keyboard's per-round
+                -- bookkeeping has to be cleared as well; otherwise every grace
+                -- item spent up to the failed round reads as already used.
+                local player = Context.player()
+                safeCall(player and player.keyboard, "resetRunState")
                 StateManager.switch("roundState")
             end,
         },
