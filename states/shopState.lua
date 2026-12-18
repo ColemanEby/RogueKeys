@@ -41,6 +41,8 @@ local hoveredIndex = nil
 local rerollIndex = 0
 local pendingLayoutChange = nil
 local initError = nil
+local savedDraft = nil
+local draftPlayer, draftSessions = nil, nil
 
 --------------------------------------------------------------------------
 -- Pure helpers (exposed at the bottom for tests/test_shop.lua)
@@ -259,7 +261,8 @@ local function purchaseOffer(index)
 
     local player = Context.player()
     if player.totalMoney < (item.cost or 0) then return end
-    local isFirstPurchase = (player.stats.moneySpent or 0) == 0
+    local kb = player.keyboard
+    local isFirstPurchase = #(kb.installedItems or {}) == 0 and next(kb.upgrades or {}) == nil
     if not player:spendMoney(item.cost) then return end
 
     if isFirstPurchase then
@@ -290,7 +293,7 @@ local function purchaseOffer(index)
     end
     Steam.store()
 
-    offers = removeOfferById(offers, item.id)
+    table.remove(offers, index)
     player:save()
 
     selectedIndex = math.max(1, math.min(selectedIndex, #offers))
@@ -628,7 +631,14 @@ function ShopState.enter(params)
     local ok, err = pcall(function()
         local player = Context.player()
         keyboardView = KeyboardView.new(player.keyboard)
-        offers = generateOffers(player.keyboard)
+        local sessions = player.stats.totalSessions or 0
+        if savedDraft and savedDraft.player == player and savedDraft.sessions == sessions then
+            offers = savedDraft.offers
+            rerollIndex = savedDraft.rerollIndex
+        else
+            offers = generateOffers(player.keyboard)
+        end
+        draftPlayer, draftSessions = player, sessions
         layoutIds = sortedLayoutIds(ConfigManager:getKeyboardLayouts())
     end)
 
@@ -641,7 +651,20 @@ function ShopState.enter(params)
 end
 
 function ShopState.exit()
+    local keptRerollIndex = rerollIndex
+    local hadError = initError
     resetState()
+    if draftPlayer and not hadError then
+        savedDraft = {
+            player = draftPlayer,
+            sessions = draftSessions,
+            offers = offers,
+            rerollIndex = keptRerollIndex,
+        }
+    else
+        savedDraft = nil
+    end
+    draftPlayer, draftSessions = nil, nil
     offers = {}
     layoutIds = {}
     keyboardView = nil

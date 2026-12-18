@@ -24,6 +24,16 @@ function Context.setPlayer(newPlayer)
     return player
 end
 
+-- Persist the live player when something marked it dirty. Uses the cached
+-- instance directly: going through Context.player() would load a player from
+-- disk just to save it. Returns false when there is no live player to save.
+function Context.savePlayerIfDirty()
+    if not player or type(player.saveIfDirty) ~= "function" then
+        return false
+    end
+    return player:saveIfDirty() == true
+end
+
 -- Drop the cached player so the next Context.player() re-reads from disk.
 function Context.reload()
     player = nil
