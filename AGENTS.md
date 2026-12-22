@@ -1,0 +1,1 @@
+/home/threadripper/server_awakening/excavation/machine-context.md
